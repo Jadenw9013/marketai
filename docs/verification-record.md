@@ -17,7 +17,7 @@ Not tested: Linux/macOS, PowerShell 7, other Node versions, other browsers.
 - `0b1f768`: M1 checkpoint before the closeout (working milestone as reported complete).
 - Closeout code and docs commit: recorded in the follow-up commit that only
   updates this line. The ZIP's `MANIFEST.txt` names the exact commit it was archived from.
-- Closeout code commit: `CLOSEOUT_COMMIT_PLACEHOLDER`
+- Closeout code commit: `c4a040c3e32c70faecf5e8f392153757eeab4bdc` (`c4a040c`). The commit after it changes only this record.
 
 ## Automated checks (`npm run check`)
 | Check | Result |
