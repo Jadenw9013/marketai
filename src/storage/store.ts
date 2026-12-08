@@ -58,6 +58,31 @@ export interface ApprovalRow {
   note: string | null;
   review_minutes: number | null;
   approved_at: string;
+  /** Evidence and manifest state the approval was granted against (null only for pre-migration rows). */
+  evidence_set_hash: string | null;
+  manifest_id: string | null;
+  manifest_hash: string | null;
+}
+
+export interface ExportRow {
+  id: string;
+  assessment_id: string;
+  report_version: number;
+  content_hash: string;
+  kind: 'draft' | 'approved';
+  html_path: string;
+  json_path: string;
+  exported_at: string;
+  approval_id: string | null;
+  record_path: string | null;
+  html_sha256: string | null;
+  json_sha256: string | null;
+  record_sha256: string | null;
+}
+
+export interface StoreOptions {
+  /** Milliseconds to wait for another connection's write lock before failing with BUSY. */
+  busyTimeoutMs?: number;
 }
 
 export interface CollectionStepRow {
@@ -78,9 +103,9 @@ export interface CollectionStepRow {
 export class Store {
   readonly db: Database.Database;
 
-  constructor(path: string, private readonly now: () => Date = () => new Date()) {
+  constructor(path: string, private readonly now: () => Date = () => new Date(), opts: StoreOptions = {}) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new Database(path);
+    this.db = new Database(path, { timeout: opts.busyTimeoutMs ?? 5000 });
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('foreign_keys = ON');
     this.migrate();
@@ -116,7 +141,18 @@ export class Store {
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    return busyAsGiError(() => this.db.transaction(fn)());
+  }
+
+  /**
+   * Check-then-write sequences (review actions, approve, export, identity) run
+   * under BEGIN IMMEDIATE: the write lock is taken before the checks read, so
+   * two gi processes cannot interleave a check and a write on the same data.
+   * A second writer waits up to the busy timeout, then fails with BUSY and
+   * changes nothing. Nested calls become savepoints of the outer transaction.
+   */
+  writeTransaction<T>(fn: () => T): T {
+    return busyAsGiError(() => this.db.transaction(fn).immediate());
   }
 
   // ------------------------------------------------------------ businesses
@@ -402,11 +438,24 @@ export class Store {
     return this.db.prepare('SELECT * FROM review_decisions WHERE assessment_id = ? ORDER BY rowid').all(assessmentId) as never;
   }
 
-  insertApproval(a: { assessmentId: string; version: number; contentHash: string; reviewer: string; note: string | null; reviewMinutes: number | null }): string {
+  insertApproval(a: {
+    assessmentId: string;
+    version: number;
+    contentHash: string;
+    evidenceSetHash: string;
+    manifestId: string;
+    manifestHash: string;
+    reviewer: string;
+    note: string | null;
+    reviewMinutes: number | null;
+  }): string {
     const id = newId('approval');
     this.db
-      .prepare('INSERT INTO approvals (id, assessment_id, report_version, content_hash, reviewer, note, review_minutes, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, a.assessmentId, a.version, a.contentHash, a.reviewer, a.note, a.reviewMinutes, this.iso());
+      .prepare(
+        `INSERT INTO approvals (id, assessment_id, report_version, content_hash, evidence_set_hash, manifest_id, manifest_hash, reviewer, note, review_minutes, approved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, a.assessmentId, a.version, a.contentHash, a.evidenceSetHash, a.manifestId, a.manifestHash, a.reviewer, a.note, a.reviewMinutes, this.iso());
     return id;
   }
 
@@ -414,13 +463,51 @@ export class Store {
     return this.db.prepare('SELECT * FROM approvals WHERE assessment_id = ? ORDER BY rowid DESC LIMIT 1').get(assessmentId) as never;
   }
 
-  insertExport(e: { assessmentId: string; version: number; contentHash: string; kind: 'draft' | 'approved'; htmlPath: string; jsonPath: string }): void {
+  insertExport(e: {
+    assessmentId: string;
+    version: number;
+    contentHash: string;
+    kind: 'draft' | 'approved';
+    htmlPath: string;
+    jsonPath: string;
+    approvalId?: string | null;
+    recordPath?: string | null;
+    htmlSha256?: string | null;
+    jsonSha256?: string | null;
+    recordSha256?: string | null;
+  }): string {
+    const id = newId('exportRecord');
     this.db
-      .prepare('INSERT INTO exports (id, assessment_id, report_version, content_hash, kind, html_path, json_path, exported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(newId('exportRecord'), e.assessmentId, e.version, e.contentHash, e.kind, e.htmlPath, e.jsonPath, this.iso());
+      .prepare(
+        `INSERT INTO exports (id, assessment_id, report_version, content_hash, kind, html_path, json_path, exported_at, approval_id, record_path, html_sha256, json_sha256, record_sha256)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id, e.assessmentId, e.version, e.contentHash, e.kind, e.htmlPath, e.jsonPath, this.iso(),
+        e.approvalId ?? null, e.recordPath ?? null, e.htmlSha256 ?? null, e.jsonSha256 ?? null, e.recordSha256 ?? null,
+      );
+    return id;
   }
 
-  listExports(assessmentId: string): { kind: string; report_version: number; html_path: string; json_path: string; exported_at: string }[] {
-    return this.db.prepare('SELECT * FROM exports WHERE assessment_id = ? ORDER BY rowid').all(assessmentId) as never;
+  listExports(assessmentId: string): ExportRow[] {
+    return this.db.prepare('SELECT * FROM exports WHERE assessment_id = ? ORDER BY rowid').all(assessmentId) as ExportRow[];
+  }
+
+  /** Approved exports whose client HTML, client JSON, or internal record has this SHA-256. */
+  findExportsBySha256(sha256: string): ExportRow[] {
+    return this.db
+      .prepare("SELECT * FROM exports WHERE kind = 'approved' AND (html_sha256 = ? OR json_sha256 = ? OR record_sha256 = ?) ORDER BY rowid")
+      .all(sha256, sha256, sha256) as ExportRow[];
+  }
+}
+
+function busyAsGiError<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'SQLITE_BUSY' || err.code === 'SQLITE_BUSY_SNAPSHOT')) {
+      throw new GiError('BUSY', 'Another gi command is writing to this data directory. Nothing was changed; retry when it has finished.');
+    }
+    throw err;
   }
 }

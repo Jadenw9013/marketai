@@ -23,6 +23,8 @@ export interface AppOptions {
   log?: (message: string) => void;
   limits?: Partial<Limits>;
   fixturesDir?: string;
+  /** How long a write waits for another gi process's lock before failing with BUSY (default 5000 ms). */
+  busyTimeoutMs?: number;
 }
 
 export interface App {
@@ -39,7 +41,7 @@ export interface App {
 export function openApp(opts: AppOptions = {}): App {
   const dataDir = opts.dataDir ?? process.env.GI_DATA_DIR ?? join(PROJECT_ROOT, 'data');
   const now = opts.now ?? (() => new Date());
-  const store = new Store(join(dataDir, 'growth.db'), now);
+  const store = new Store(join(dataDir, 'growth.db'), now, { busyTimeoutMs: opts.busyTimeoutMs });
   const artifacts = new ArtifactStore(join(dataDir, 'artifacts'));
   const policies = loadSourcePolicies(join(PROJECT_ROOT, 'config', 'source-policies.json'));
   const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8')) as { version: string };

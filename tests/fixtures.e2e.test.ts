@@ -35,7 +35,7 @@ function rejectionFor(app: App, id: string, key: string) {
 }
 
 function artifactText(app: App, id: string): string {
-  const dir = join(app.deps.artifacts.root, id, 'draft');
+  const dir = join(app.deps.artifacts.root, id, 'internal');
   return readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
 }
 
@@ -239,7 +239,7 @@ describe('fabricated evidence references and unsafe report markup', () => {
     // Exactly the three valid findings survive; every fabricated one is rejected.
     expect(c.observations.map((o) => o.modelKey).sort()).toEqual(['obs-cta', 'obs-estimate-page', 'obs-phone']);
     expect(c.opportunities).toHaveLength(0);
-    const html = readFileSync(join(ctx.app.deps.artifacts.root, assessmentId, 'draft', 'report-v1.html'), 'utf8');
+    const html = readFileSync(join(ctx.app.deps.artifacts.root, assessmentId, 'internal', 'draft-v1.html'), 'utf8');
     expect(html).toContain('&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;');
     expect(html).not.toMatch(/<script|<img|<svg|<iframe/i);
   });

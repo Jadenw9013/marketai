@@ -1,17 +1,38 @@
+import { readFileSync, statSync } from 'node:fs';
+import { z } from 'zod';
 import { GiError } from '../domain/errors.js';
-import { DispositionSchema, ReportContentSchema, type Disposition, type ReportContent } from '../domain/schemas.js';
+import { DeliveryOptionSchema, DispositionSchema, InterventionStatusSchema, ReportContentSchema, type Disposition, type ReportContent } from '../domain/schemas.js';
 import { REVIEWABLE_STATES } from '../domain/states.js';
 import type { PipelineDeps } from '../pipeline/context.js';
 import { contentHash, recomputeDerived } from './build.js';
-import { loadLatestVersion, writeDraftArtifacts } from './approval.js';
+import { loadLatestVersion, refreshCurrentDesignation, writeDraftArtifacts } from './approval.js';
 import { validateReportContent } from './report-validators.js';
 
+/**
+ * `changes` maps an editable field to its new value: a string, or an array of
+ * strings for list fields. It comes from `--set field=value` (parsed with
+ * parseValue) or from a UTF-8 JSON patch file (readPatchFile). Both paths are
+ * validated by the same strict schema, so protected fields (ids, evidence
+ * references, subjects, state/support, review state, impact status...) cannot
+ * be changed by either.
+ */
 export type ReviewAction =
   | { type: 'accept'; findingIds: string[]; reason: string | null }
   | { type: 'accept_pending'; reason: string }
   | { type: 'reject'; findingIds: string[]; reason: string }
-  | { type: 'edit'; findingId: string; sets: Record<string, string>; reason: string }
+  | { type: 'edit'; findingId: string; changes: Record<string, unknown>; reason: string }
   | { type: 'outcome'; disposition: Disposition; rationale: string };
+
+export interface ReviewResult {
+  version: number;
+  hash: string;
+  draft: { html: string; json: string };
+  invalidatedApproval: boolean;
+  /** Opportunities returned to pending because an observation they rely on was edited. */
+  reopened: string[];
+  /** accept-pending: findings left pending because deterministic validators flag them. */
+  skipped: { findingId: string; issues: string[] }[];
+}
 
 const OBSERVATION_FIELDS = new Set(['statement', 'limitations']);
 const OPPORTUNITY_FIELDS = new Set([
@@ -29,6 +50,83 @@ const OPPORTUNITY_FIELDS = new Set([
   'effort',
 ]);
 const ARRAY_FIELDS = new Set(['limitations', 'alternativeExplanations', 'missingInformation', 'intervention.deliveryOptions']);
+
+const text = z.string().trim().min(1, 'must not be empty').max(2000);
+const items = z.array(z.string().trim().min(1, 'list items must not be empty').max(1000)).max(20);
+const ObservationChangesSchema = z.strictObject({ statement: text.optional(), limitations: items.optional() });
+const OpportunityChangesSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200).optional(),
+  'hypothesis.statement': text.optional(),
+  'hypothesis.mechanism': text.optional(),
+  alternativeExplanations: items.min(1).optional(),
+  missingInformation: items.optional(),
+  'intervention.action': text.optional(),
+  'intervention.status': InterventionStatusSchema.optional(),
+  'intervention.deliveryOptions': z.array(DeliveryOptionSchema).min(1).max(4).optional(),
+  cheapestTest: text.optional(),
+  successMeasure: text.optional(),
+  disconfirmationMeasure: text.optional(),
+  effort: z.enum(['small', 'medium', 'large', 'unknown']).optional(),
+});
+
+export const PATCH_MAX_BYTES = 64 * 1024;
+
+/**
+ * Read a review patch: a UTF-8 JSON object of editable field -> value, e.g.
+ *   { "statement": "Text with \"quotes\" and accents: café", "limitations": ["One", "Two"] }
+ * Avoids shell quoting entirely (Windows PowerShell 5.1 splits arguments that
+ * contain embedded double quotes). Decoding is strict: invalid UTF-8 or
+ * UTF-16 is refused rather than guessed. A UTF-8 BOM is accepted and ignored.
+ */
+export function readPatchFile(path: string): Record<string, unknown> {
+  let size: number;
+  try {
+    const st = statSync(path);
+    if (!st.isFile()) throw new Error('not a file');
+    size = st.size;
+  } catch {
+    throw new GiError('EDIT_INVALID', `Cannot read patch file: ${path}`);
+  }
+  if (size > PATCH_MAX_BYTES) throw new GiError('EDIT_INVALID', `Patch file is larger than ${PATCH_MAX_BYTES / 1024} KB.`);
+  const buf = readFileSync(path);
+  if ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)) {
+    throw new GiError('EDIT_INVALID', 'Patch file is UTF-16. Save it as UTF-8 (Windows PowerShell 5.1: Set-Content -Encoding UTF8 or Out-File -Encoding utf8).');
+  }
+  let decoded: string;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(buf); // strips a leading BOM
+  } catch {
+    throw new GiError('EDIT_INVALID', 'Patch file is not valid UTF-8.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decoded);
+  } catch (err) {
+    throw new GiError('EDIT_INVALID', `Patch file is not valid JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new GiError('EDIT_INVALID', 'Patch file must contain a JSON object of field -> value.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/** Validate edit changes for one finding kind; returns only declared, well-typed fields. */
+export function validateChanges(findingId: string, changes: Record<string, unknown>): Record<string, unknown> {
+  const isObservation = findingId.startsWith('O');
+  const allowed = isObservation ? OBSERVATION_FIELDS : OPPORTUNITY_FIELDS;
+  const keys = Object.keys(changes);
+  if (keys.length === 0) throw new GiError('EDIT_INVALID', 'Provide at least one field to change (--set field=value or --patch <file.json>).');
+  for (const field of keys) {
+    if (!allowed.has(field)) {
+      throw new GiError('EDIT_INVALID', `Field "${field}" cannot be edited on ${findingId}. Editable: ${[...allowed].join(', ')}.`);
+    }
+  }
+  const parsed = (isObservation ? ObservationChangesSchema : OpportunityChangesSchema).safeParse(changes);
+  if (!parsed.success) {
+    throw new GiError('EDIT_INVALID', `Invalid value for ${findingId}.`, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`));
+  }
+  return Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined));
+}
 
 function setPath(target: Record<string, unknown>, path: string, value: unknown): unknown {
   const parts = path.split('.');
@@ -71,23 +169,29 @@ export function parseValue(field: string, raw: string): unknown {
  * assessment was approved or exported, the change returns it to needs_review:
  * the earlier approval no longer matches the current version or hash.
  */
-export function applyReviewAction(
-  deps: PipelineDeps,
-  assessmentId: string,
-  action: ReviewAction,
-  reviewer: string,
-): { version: number; hash: string; draft: { html: string; json: string }; invalidatedApproval: boolean } {
+export function applyReviewAction(deps: PipelineDeps, assessmentId: string, action: ReviewAction, reviewer: string): ReviewResult {
+  if (!reviewer.trim()) throw new GiError('REVIEWER_REQUIRED', 'A reviewer name is required.');
+  // Read, check, and write under one IMMEDIATE transaction (see Store.writeTransaction).
+  const result = deps.store.writeTransaction(() => applyLocked(deps, assessmentId, action, reviewer));
+  const draft = writeDraftArtifacts(deps, assessmentId);
+  return { ...result, draft };
+}
+
+function applyLocked(deps: PipelineDeps, assessmentId: string, action: ReviewAction, reviewer: string): Omit<ReviewResult, 'draft'> {
   const assessment = deps.store.getAssessment(assessmentId);
   if (!REVIEWABLE_STATES.has(assessment.state)) {
     throw new GiError('NOT_REVIEWABLE', `Assessment is ${assessment.state}; review actions need needs_review, approved, or exported.`);
   }
-  if (!reviewer.trim()) throw new GiError('REVIEWER_REQUIRED', 'A reviewer name is required.');
   const latest = loadLatestVersion(deps, assessmentId);
   if (!latest) throw new GiError('NO_REPORT', 'No report version exists.');
   const at = deps.now().toISOString();
   const next: ReportContent = structuredClone(latest.content);
   const decisions: { findingId: string; decision: string; reason: string | null; edits: unknown }[] = [];
   const find = (id: string) => next.observations.find((o) => o.id === id) ?? next.opportunities.find((p) => p.id === id);
+  const reopened: string[] = [];
+  const skipped: ReviewResult['skipped'] = [];
+  // Deterministic validity issues on the version being reviewed, by finding.
+  const issuesFor = (id: string) => validateReportContent(latest.content).filter((i) => i.findingId === id).map((i) => `${i.code}: ${i.message}`);
   let changeReason: string;
 
   switch (action.type) {
@@ -98,6 +202,12 @@ export function applyReviewAction(
       for (const id of action.findingIds) {
         const f = find(id);
         if (!f) throw new GiError('NOT_FOUND', `No finding ${id} in version ${latest.version}.`);
+        if (action.type === 'accept') {
+          const issues = issuesFor(id);
+          if (issues.length > 0) {
+            throw new GiError('ACCEPT_BLOCKED', `${id} fails deterministic validation and cannot be accepted. Edit it, reject it, or fix what it depends on.`, issues);
+          }
+        }
         const decision = action.type === 'accept' ? (f.review.decision === 'edited' ? 'edited' : 'accepted') : 'rejected';
         f.review = { decision, reason: action.reason, reviewer, at };
         decisions.push({ findingId: id, decision, reason: action.reason, edits: {} });
@@ -109,8 +219,16 @@ export function applyReviewAction(
       if (!action.reason.trim()) throw new GiError('REASON_REQUIRED', 'Bulk acceptance requires a reason.');
       for (const f of [...next.observations, ...next.opportunities]) {
         if (f.review.decision !== 'pending') continue;
+        const issues = issuesFor(f.id);
+        if (issues.length > 0) {
+          skipped.push({ findingId: f.id, issues });
+          continue;
+        }
         f.review = { decision: 'accepted', reason: `[bulk] ${action.reason}`, reviewer, at };
         decisions.push({ findingId: f.id, decision: 'accepted', reason: `[bulk] ${action.reason}`, edits: {} });
+      }
+      if (decisions.length === 0 && skipped.length > 0) {
+        throw new GiError('ACCEPT_BLOCKED', 'Every pending finding fails deterministic validation; none were accepted.', skipped.map((s) => `${s.findingId}: ${s.issues.join('; ')}`));
       }
       if (decisions.length === 0) throw new GiError('NOTHING_PENDING', 'No pending findings.');
       changeReason = `Bulk-accepted ${decisions.map((d) => d.findingId).join(', ')}.`;
@@ -120,20 +238,24 @@ export function applyReviewAction(
       if (!action.reason.trim()) throw new GiError('REASON_REQUIRED', 'Editing a finding requires a reason.');
       const f = find(action.findingId);
       if (!f) throw new GiError('NOT_FOUND', `No finding ${action.findingId} in version ${latest.version}.`);
-      const allowed = action.findingId.startsWith('O') ? OBSERVATION_FIELDS : OPPORTUNITY_FIELDS;
       const edits: Record<string, { before: unknown; after: unknown }> = {};
-      for (const [field, raw] of Object.entries(action.sets)) {
-        if (!allowed.has(field)) {
-          throw new GiError('EDIT_INVALID', `Field "${field}" cannot be edited on ${action.findingId}. Editable: ${[...allowed].join(', ')}.`);
-        }
-        const after = parseValue(field, raw);
+      for (const [field, after] of Object.entries(validateChanges(action.findingId, action.changes))) {
         const before = setPath(f as unknown as Record<string, unknown>, field, after);
         edits[field] = { before, after };
       }
-      if (Object.keys(edits).length === 0) throw new GiError('EDIT_INVALID', 'Provide at least one --set field=value.');
       f.review = { decision: 'edited', reason: action.reason, reviewer, at };
       decisions.push({ findingId: action.findingId, decision: 'edited', reason: action.reason, edits });
-      changeReason = `Edited ${action.findingId}: ${Object.keys(edits).join(', ')}.`;
+      // An accepted opportunity was accepted on the basis of the old observation text.
+      if (action.findingId.startsWith('O')) {
+        for (const p of next.opportunities) {
+          if (!p.observationIds.includes(action.findingId) || (p.review.decision !== 'accepted' && p.review.decision !== 'edited')) continue;
+          const why = `Re-review required: observation ${action.findingId}, which this opportunity relies on, was edited in version ${latest.version + 1}.`;
+          p.review = { decision: 'pending', reason: why, reviewer, at };
+          decisions.push({ findingId: p.id, decision: 'pending', reason: why, edits: {} });
+          reopened.push(p.id);
+        }
+      }
+      changeReason = `Edited ${action.findingId}: ${Object.keys(edits).join(', ')}.${reopened.length ? ` Returned ${reopened.join(', ')} to pending.` : ''}`;
       break;
     }
     case 'outcome': {
@@ -169,18 +291,17 @@ export function applyReviewAction(
 
   const hash = contentHash(content);
   const invalidatedApproval = assessment.state === 'approved' || assessment.state === 'exported';
-  deps.store.transaction(() => {
-    deps.store.insertReportVersion(content, hash);
-    for (const d of decisions) {
-      deps.store.insertReviewDecision({ assessmentId, version: content.version, findingId: d.findingId, decision: d.decision, reason: d.reason, edits: d.edits, reviewer });
-    }
-    deps.store.transition(
-      assessmentId,
-      'needs_review',
-      { kind: 'operator', reviewer, command: `review-${action.type}` },
-      invalidatedApproval ? `${changeReason} Prior approval invalidated.` : changeReason,
-    );
-  });
-  const draft = writeDraftArtifacts(deps, assessmentId);
-  return { version: content.version, hash, draft, invalidatedApproval };
+  deps.store.insertReportVersion(content, hash);
+  for (const d of decisions) {
+    deps.store.insertReviewDecision({ assessmentId, version: content.version, findingId: d.findingId, decision: d.decision, reason: d.reason, edits: d.edits, reviewer });
+  }
+  deps.store.transition(
+    assessmentId,
+    'needs_review',
+    { kind: 'operator', reviewer, command: `review-${action.type}` },
+    invalidatedApproval ? `${changeReason} Prior approval invalidated.` : changeReason,
+  );
+  // Same lock: the current-report designation disappears with the approval.
+  refreshCurrentDesignation(deps, assessmentId);
+  return { version: content.version, hash, invalidatedApproval, reopened, skipped };
 }

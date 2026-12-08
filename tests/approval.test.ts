@@ -47,6 +47,8 @@ describe('approval gate', () => {
     expectGiError(() => approve(ctx.app.deps, id, { version: 1, hash: v1.hash, reviewer: R, reviewMinutes: null, note: null }), 'VERSION_MISMATCH');
     expectGiError(() => approve(ctx.app.deps, id, { version: 2, hash: v1.hash, reviewer: R, reviewMinutes: null, note: null }), 'HASH_MISMATCH');
     expectGiError(() => approve(ctx.app.deps, id, { version: 2, hash: v2.hash.slice(0, 8), reviewer: R, reviewMinutes: null, note: null }), 'HASH_MISMATCH');
+    // The prefix must be at least as long as the 16 characters "review show" displays.
+    expectGiError(() => approve(ctx.app.deps, id, { version: 2, hash: v2.hash.slice(0, 12), reviewer: R, reviewMinutes: null, note: null }), 'HASH_MISMATCH');
     expectGiError(() => approve(ctx.app.deps, id, { version: 2, hash: v2.hash, reviewer: '  ', reviewMinutes: null, note: null }), 'REVIEWER_REQUIRED');
 
     approveLatest(id);
@@ -60,12 +62,21 @@ describe('approval gate', () => {
     expectGiError(() => exportApproved(ctx.app.deps, id, R), 'APPROVAL_INVALID');
     approveLatest(id);
     const out = exportApproved(ctx.app.deps, id, R);
-    expect(out.html).toMatch(/[\\/]approved[\\/]report-v2\.html$/);
-    expect(existsSync(out.html) && existsSync(out.json)).toBe(true);
-    const json = JSON.parse(readFileSync(out.json, 'utf8'));
-    expect(json.exportKind).toBe('approved');
-    expect(json.approval).toMatchObject({ reviewer: R, version: 2, contentHash: latest(ctx.app, id).hash });
-    expect(readFileSync(out.html, 'utf8')).toContain('APPROVED');
+    expect(out.clientHtml).toMatch(/[\\/]client[\\/]report-v2\.html$/);
+    expect(out.record).toMatch(/[\\/]internal[\\/]approved-record-v2\.json$/);
+    expect(existsSync(out.clientHtml) && existsSync(out.clientJson) && existsSync(out.record)).toBe(true);
+    const v = latest(ctx.app, id);
+    const client = JSON.parse(readFileSync(out.clientJson, 'utf8'));
+    expect(client).toMatchObject({ audience: 'client', reportVersion: 2, sourceContentHash: v.hash, approval: { reviewer: R, version: 2 } });
+    const record = JSON.parse(readFileSync(out.record, 'utf8'));
+    expect(record).toMatchObject({
+      audience: 'internal',
+      exportKind: 'internal_assessment_record',
+      approval: { reviewer: R, reportVersion: 2, contentHash: v.hash, evidenceSetHash: v.content.evidenceSetHash, manifestHash: v.content.scope.manifestHash },
+    });
+    expect(record.notice).toMatch(/^INTERNAL ASSESSMENT RECORD - not for clients/);
+    expect(record.reviewHistory.length).toBeGreaterThan(0);
+    expect(readFileSync(out.clientHtml, 'utf8')).toContain('APPROVED REPORT');
     expect(ctx.app.deps.store.getAssessment(id).state).toBe('exported');
   });
 
@@ -77,7 +88,7 @@ describe('approval gate', () => {
     const r = applyReviewAction(
       ctx.app.deps,
       id,
-      { type: 'edit', findingId: 'P1', sets: { 'intervention.action': 'Ask the owner which page the quote link should open, then correct it. A rebuild is not justified.' }, reason: 'Clarify' },
+      { type: 'edit', findingId: 'P1', changes: { 'intervention.action': 'Ask the owner which page the quote link should open, then correct it. A rebuild is not justified.' }, reason: 'Clarify' },
       R,
     );
     expect(r.invalidatedApproval).toBe(true);
@@ -159,14 +170,14 @@ describe('approval gate', () => {
       'EDIT_REJECTED',
     );
     expectGiError(
-      () => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', sets: { title: 'Fixing this will increase revenue by 40%' }, reason: 'x' }, R),
+      () => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes: { title: 'Fixing this will increase revenue by 40%' }, reason: 'x' }, R),
       'EDIT_REJECTED',
     );
     expectGiError(
-      () => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', sets: { title: '<script>alert(1)</script>' }, reason: 'x' }, R),
+      () => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes: { title: '<script>alert(1)</script>' }, reason: 'x' }, R),
       'EDIT_REJECTED',
     );
-    expectGiError(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'O1', sets: { evidenceRefs: '[]' }, reason: 'x' }, R), 'EDIT_INVALID');
+    expectGiError(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'O1', changes: { evidenceRefs: [] }, reason: 'x' }, R), 'EDIT_INVALID');
     expectGiError(() => applyReviewAction(ctx.app.deps, id, { type: 'reject', findingIds: ['O4'], reason: '' }, R), 'REASON_REQUIRED');
     // None of the refused actions created a version.
     expect(latest(ctx.app, id).version).toBe(2);

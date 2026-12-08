@@ -4,9 +4,9 @@ import { GiError } from '../domain/errors.js';
 import { isId } from '../domain/ids.js';
 import { DispositionSchema } from '../domain/schemas.js';
 import { cancelAssessment, operatorRejectIdentity, operatorResolveIdentity } from '../pipeline/run.js';
-import { approve, exportApproved, writeDraftArtifacts } from '../reports/approval.js';
-import { applyReviewAction, parseValue } from '../reports/review.js';
-import { CLI, printReview, printStatus } from './format.js';
+import { APPROVAL_HASH_PREFIX_MIN, approve, exportApproved, verifyArtifact, writeDraftArtifacts } from '../reports/approval.js';
+import { applyReviewAction, parseValue, readPatchFile, validateChanges } from '../reports/review.js';
+import { CLI, printReview, printStatus, wrap } from './format.js';
 
 const HELP = `Growth Intelligence - Milestone 1 (fixture mode only; no network, no API keys)
 
@@ -30,16 +30,24 @@ Review (each action creates a new report version and re-renders the draft)
   review accept-pending <id> --reason "<text>"          Bulk-accept everything still pending
   review reject <id> <O1|P1 ...> --reason "<text>"
   review edit <id> <finding> --set field=value [--set ...] --reason "<text>"
-      observation fields: statement, limitations (JSON array)
+  review edit <id> <finding> --patch <file.json> --reason "<text>"
+      observation fields: statement, limitations (list)
       opportunity fields: title, hypothesis.statement, hypothesis.mechanism, intervention.action,
-        intervention.status, intervention.deliveryOptions (JSON array), alternativeExplanations (JSON array),
-        missingInformation (JSON array), cheapestTest, successMeasure, disconfirmationMeasure, effort
+        intervention.status, intervention.deliveryOptions (list), alternativeExplanations (list),
+        missingInformation (list), cheapestTest, successMeasure, disconfirmationMeasure, effort
+      --set lists: "item one | item two" or a JSON array. --patch: a UTF-8 JSON object of
+        field -> value (string, or array of strings for lists); avoids shell quoting problems.
+      Editing an observation returns accepted opportunities that rely on it to pending.
   review outcome <id> --disposition <opportunities_proposed|no_action_justified|insufficient_evidence> --rationale "<text>"
 
 Approve and export
-  approve <id> --version <n> --hash <first 12+ hex chars> [--reviewer <name>] [--review-minutes <n>] [--note <text>]
-  export <id>            Approved export (refused unless the current version has a valid approval)
-  export <id> --draft    Re-render the current draft
+  approve <id> --version <n> --hash <16+ hex chars from review show> [--reviewer <name>] [--review-minutes <n>] [--note <text>]
+  export <id>            Approved export (refused unless the current version has a valid approval):
+                           client/report-v<n>.html|json  client-facing, reviewer-accepted content only
+                           internal/approved-record-v<n>.json  INTERNAL record (evidence excerpts, review history)
+                           client/CURRENT.json  current valid approved report (removed when invalidated)
+  export <id> --draft    Re-render the current INTERNAL draft
+  verify <file>          Is this file (or a copy of it) the current valid approved report?
   cancel <id> --reason "<text>"
 
 Options: --reviewer defaults to $GI_REVIEWER or "operator". Data dir: $GI_DATA_DIR or ./data.`;
@@ -169,7 +177,7 @@ async function run(argv: string[]): Promise<number> {
         const maxPos = sub === 'accept' || sub === 'reject' ? Number.POSITIVE_INFINITY : sub === 'edit' ? 2 : 1;
         const { values, positionals } = parse(
           args,
-          { reason: { type: 'string' }, set: { type: 'string', multiple: true }, disposition: { type: 'string' }, rationale: { type: 'string' } },
+          { reason: { type: 'string' }, set: { type: 'string', multiple: true }, patch: { type: 'string' }, disposition: { type: 'string' }, rationale: { type: 'string' } },
           maxPos,
         );
         const id = resolveAssessmentId(app, positionals[0]);
@@ -185,22 +193,30 @@ async function run(argv: string[]): Promise<number> {
             break;
           case 'accept-pending':
             result = applyReviewAction(app.deps, id, { type: 'accept_pending', reason: values.str('reason') ?? '' }, reviewer);
+            for (const sk of result.skipped) console.log(`  Left pending (fails validation): ${sk.findingId} - ${sk.issues.join('; ')}`);
             break;
           case 'reject':
             result = applyReviewAction(app.deps, id, { type: 'reject', findingIds: positionals.slice(1), reason: values.str('reason') ?? '' }, reviewer);
             break;
           case 'edit': {
-            const sets: Record<string, string> = {};
-            for (const s of values.list('set')) {
-              const eq = s.indexOf('=');
-              if (eq <= 0) throw new GiError('ARG_INVALID', `--set expects field=value, got: ${s}`);
-              sets[s.slice(0, eq)] = s.slice(eq + 1);
-            }
             const findingId = positionals[1];
             if (!findingId) throw new GiError('ARG_MISSING', 'Name the finding to edit (e.g. O2 or P1).');
-            result = applyReviewAction(app.deps, id, { type: 'edit', findingId, sets, reason: values.str('reason') ?? '' }, reviewer);
+            const patchFile = values.str('patch');
+            if (patchFile && values.list('set').length) throw new GiError('ARG_INVALID', 'Use either --set or --patch, not both.');
+            // Object.fromEntries defines own properties, so a "__proto__" key is a plain (rejected) field name.
+            const changes: Record<string, unknown> = patchFile
+              ? readPatchFile(patchFile)
+              : Object.fromEntries(
+                  values.list('set').map((s) => {
+                    const eq = s.indexOf('=');
+                    if (eq <= 0) throw new GiError('ARG_INVALID', `--set expects field=value, got: ${s}`);
+                    return [s.slice(0, eq), parseValue(s.slice(0, eq), s.slice(eq + 1))];
+                  }),
+                );
+            result = applyReviewAction(app.deps, id, { type: 'edit', findingId, changes, reason: values.str('reason') ?? '' }, reviewer);
             // Echo exactly what was stored so shell-mangled values are noticed before approval.
-            for (const [field, raw] of Object.entries(sets)) console.log(`  ${findingId}.${field} = ${JSON.stringify(parseValue(field, raw))}`);
+            for (const [field, value] of Object.entries(validateChanges(findingId, changes))) console.log(`  ${findingId}.${field} = ${JSON.stringify(value)}`);
+            if (result.reopened.length) console.log(`  Returned to pending for re-review (they rely on ${findingId}): ${result.reopened.join(', ')}`);
             break;
           }
           case 'outcome': {
@@ -213,7 +229,7 @@ async function run(argv: string[]): Promise<number> {
             throw new GiError('ARG_INVALID', 'Use review show|accept|accept-pending|reject|edit|outcome.');
         }
         console.log(`Recorded. Report is now version ${result.version} (hash ${result.hash.slice(0, 16)}).`);
-        if (result.invalidatedApproval) console.log('  The previous approval no longer applies; the assessment is back in needs_review.');
+        if (result.invalidatedApproval) console.log('  The previous approval no longer applies; the assessment is back in needs_review. The current-report designation was removed.');
         printDraftPaths(app, result.draft);
         return 0;
       }
@@ -226,7 +242,7 @@ async function run(argv: string[]): Promise<number> {
         const id = resolveAssessmentId(app, positionals[0]);
         const version = Number(values.str('version'));
         if (!Number.isInteger(version)) throw new GiError('ARG_MISSING', '--version <n> is required (see "review show").');
-        if (!values.str('hash')) throw new GiError('ARG_MISSING', '--hash <hex> is required (see "review show").');
+        if (!values.str('hash')) throw new GiError('ARG_MISSING', `--hash <${APPROVAL_HASH_PREFIX_MIN}+ hex chars> is required (see "review show").`);
         const minutes = values.str('review-minutes') !== undefined ? Number(values.str('review-minutes')) : null;
         if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0)) throw new GiError('ARG_INVALID', '--review-minutes must be a non-negative number.');
         const reviewer = reviewerOf(values.str('reviewer'));
@@ -243,10 +259,26 @@ async function run(argv: string[]): Promise<number> {
           return 0;
         }
         const r = exportApproved(app.deps, id, reviewerOf(values.str('reviewer')));
+        const d = (p: string) => app.deps.artifacts.display(p);
         console.log(`Exported approved version ${r.version} (local files only; nothing was sent or published).`);
-        console.log(`  Approved HTML: ${app.deps.artifacts.display(r.html)}`);
-        console.log(`  Approved JSON: ${app.deps.artifacts.display(r.json)}`);
+        console.log(`  Client report HTML:        ${d(r.clientHtml)}`);
+        console.log(`  Client report JSON:        ${d(r.clientJson)}`);
+        console.log(`  INTERNAL record (not for clients): ${d(r.record)}`);
+        console.log(`  Current designation:       ${r.current ? d(r.current) : '(not set)'}`);
         return 0;
+      }
+      case 'verify': {
+        const { positionals } = parse(rest, {}, 1);
+        if (!positionals[0]) throw new GiError('ARG_MISSING', 'Give the path of a report file to check.');
+        const v = verifyArtifact(app.deps, positionals[0]);
+        console.log(`SHA-256: ${v.sha256}`);
+        if (v.matches.length === 0) console.log('Not a recorded approved export.');
+        for (const m of v.matches) console.log(`Matches: ${m.file} of ${m.assessmentId}, approved version ${m.version}, exported ${m.exportedAt}`);
+        console.log(v.isCurrent ? 'Status: CURRENT valid approved report.' : 'Status: NOT the current valid approved report (historical or unknown).');
+        for (const r of v.reasons) console.log(wrap(`- ${r}`, 2));
+        if (!v.isCurrent && v.current) console.log(`Current approved report: version ${v.current.version}.`);
+        console.log('Note: copies of report files are not tracked and cannot be revoked; this checks the bytes you have.');
+        return v.isCurrent ? 0 : 3;
       }
       case 'cancel': {
         const { values, positionals } = parse(rest, { reason: { type: 'string' } }, 1);

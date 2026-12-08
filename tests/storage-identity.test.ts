@@ -23,7 +23,12 @@ describe('artifact paths', () => {
   it('are built only from app-issued IDs and stay inside the root', () => {
     const store = new ArtifactStore(join(scratch(), 'artifacts'));
     const id = newId('assessment');
-    expect(store.reportPath(id, 'draft', 1, 'html')).toBe(join(store.root, id, 'draft', 'report-v1.html'));
+    expect(store.reportPath(id, 'draft', 1, 'html')).toBe(join(store.root, id, 'internal', 'draft-v1.html'));
+    expect(store.reportPath(id, 'record', 2, 'json')).toBe(join(store.root, id, 'internal', 'approved-record-v2.json'));
+    expect(store.reportPath(id, 'client', 2, 'html')).toBe(join(store.root, id, 'client', 'report-v2.html'));
+    expect(store.currentPath(id)).toBe(join(store.root, id, 'client', 'CURRENT.json'));
+    expect(() => store.reportPath(id, 'record', 1, 'html')).toThrow(expect.objectContaining({ code: 'UNSAFE_PATH' }));
+    expect(() => store.reportPath(id, 'toString' as never, 1, 'html')).toThrow(expect.objectContaining({ code: 'UNSAFE_PATH' }));
     for (const bad of ['../../etc', '..\\..\\Windows', 'as_../x', 'Acme Plumbing', 'C:\\temp', '/tmp/x', `${id}/../..`]) {
       expect(() => store.reportPath(bad, 'draft', 1, 'html'), bad).toThrow(expect.objectContaining({ code: 'UNSAFE_PATH' }));
     }

@@ -1,5 +1,5 @@
 import type { App } from '../app.js';
-import { approvalBlockers, approvalStatus, loadLatestVersion } from '../reports/approval.js';
+import { approvalBlockers, approvalStatus, loadLatestVersion, refreshCurrentDesignation } from '../reports/approval.js';
 import type { ReportContent } from '../domain/schemas.js';
 
 // CLI output is plain ASCII so it renders in any Windows console code page.
@@ -47,9 +47,17 @@ export function printStatus(app: App, id: string): void {
   }
   const exports = store.listExports(id);
   const lastDraft = [...exports].reverse().find((e) => e.kind === 'draft');
-  const lastApproved = [...exports].reverse().find((e) => e.kind === 'approved');
-  if (lastDraft) console.log(`  Draft HTML:    ${artifacts.display(lastDraft.html_path)}\n  Draft JSON:    ${artifacts.display(lastDraft.json_path)}`);
-  if (lastApproved) console.log(`  Approved HTML: ${artifacts.display(lastApproved.html_path)}\n  Approved JSON: ${artifacts.display(lastApproved.json_path)}`);
+  if (lastDraft) console.log(`  Internal draft HTML: ${artifacts.display(lastDraft.html_path)}\n  Internal draft JSON: ${artifacts.display(lastDraft.json_path)}`);
+  // Recomputed now; also deletes client/CURRENT.json if the approval stopped being valid (e.g. evidence expired).
+  const designation = refreshCurrentDesignation(app.deps, id);
+  if (designation.current) {
+    const c = designation.current;
+    console.log(`  CURRENT approved report: version ${c.version} -> ${artifacts.display(c.export.html_path)} (valid until ${c.validUntil ?? '-'}; ${artifacts.display(designation.path)})`);
+  } else {
+    console.log(`  CURRENT approved report: none${designation.removed ? ' (designation removed just now)' : ''}`);
+  }
+  const historical = [...new Set(exports.filter((e) => e.kind === 'approved' && e.report_version !== designation.current?.version).map((e) => e.report_version))];
+  if (historical.length) console.log(`  Historical approved exports (immutable, NOT current): version ${historical.join(', ')}`);
   const usage = store.getUsage(id);
   if (usage) {
     console.log(
@@ -112,4 +120,5 @@ export function printReview(app: App, id: string): void {
     console.log(`  ${CLI} review outcome ${id} --disposition <opportunities_proposed|no_action_justified|insufficient_evidence> --rationale "<why>"`);
   }
   console.log(`  ${CLI} approve ${id} --version ${latest.version} --hash ${latest.hash.slice(0, 16)} --reviewer "<name>"`);
+  console.log(`  (The 16-hex hash confirms you approve exactly version ${latest.version}; the full hash, evidence set, and manifest are recorded.)`);
 }

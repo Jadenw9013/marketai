@@ -32,7 +32,20 @@ Evidence for `[x]` items: `docs/verification-record.md`.
 - [x] Negative tests: cross-run evidence, unsafe markup, financial claims,
       unauthorized transitions, path containment (incl. junction), no network in fixture mode
 - [x] Docs: runbook, decisions, verification record
-- [-] Browser-based (Playwright) render test, deferred (D16)
+
+## M1 closeout (independent-review preparation)
+- [x] Local Git checkpoint; credentials, databases, artifacts, node_modules excluded
+- [x] Visual inspection in Chrome: desktop 1280, mobile 390 (emulated), print-to-PDF; defects fixed (D26)
+- [x] Export audiences: internal draft + internal assessment record vs client report HTML/JSON from one allowlisted selection (D20)
+- [x] Injection handling is allowlist-based, tested with a new marker in undetected wording; legitimate contact data kept
+- [x] Review integrity: protected fields refused (`--set` and `--patch`), observation edits re-open dependent opportunities, accept cannot override validators (D23)
+- [x] Approval binding documented and stored: version + full hash + evidence set + manifest; 16-hex confirmation prefix (D21)
+- [x] Competing edit/approve/export serialized with `BEGIN IMMEDIATE`; lock and multi-process tests (D22)
+- [x] UTF-8 patch-file edits for PowerShell (D25)
+- [x] Immutable historical exports, `CURRENT.json` designation, `gi verify` (D24)
+- [x] `npm audit`: 0 advisories
+- [x] Review ZIP with synthetic review samples
+- [-] Automated browser (Playwright) render test, deferred (D16); manual Chrome inspection recorded instead
 - [-] CLI to add operator observations / declare a non-fixture assessment, deferred to M2
       (in M1, operator observations come from fixtures)
 - [-] Search/SERP adapter, deferred to M2 (no interface yet)

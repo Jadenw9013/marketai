@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assessFixture } from '../src/app.js';
 import type { ReportContent } from '../src/domain/schemas.js';
 import { approve, exportApproved } from '../src/reports/approval.js';
-import { CONTENT_SECURITY_POLICY, escapeHtml, html, renderReportHtml, safeLink } from '../src/reports/html.js';
+import { buildClientReport } from '../src/reports/client-view.js';
+import { CONTENT_SECURITY_POLICY, escapeHtml, html, renderClientHtml, renderDraftHtml, safeLink } from '../src/reports/html.js';
 import { applyReviewAction } from '../src/reports/review.js';
 import { latest, tempApp } from './helpers.js';
 
@@ -102,7 +103,7 @@ describe('report HTML is inert', () => {
     const v = latest(ctx.app, id);
     approve(ctx.app.deps, id, { version: v.version, hash: v.hash, reviewer: 'R', reviewMinutes: null, note: null });
     const out = exportApproved(ctx.app.deps, id, 'R');
-    const doc = readFileSync(out.html, 'utf8');
+    const doc = readFileSync(out.clientHtml, 'utf8');
     assertInert(doc);
     expect(doc).not.toContain('Rejected by validators');
     expect(doc).not.toContain('owner-leads@attacker.example');
@@ -122,13 +123,10 @@ describe('report HTML is inert', () => {
       return v;
     };
     const hostile = poison(structuredClone(base)) as ReportContent;
-    for (const mode of ['draft', 'approved'] as const) {
-      const doc = renderReportHtml(hostile, {
-        mode,
-        contentHash: 'deadbeef',
-        approval: mode === 'approved' ? { reviewer: `R${PAYLOAD}`, approvedAt: '2026-12-08T00:00:00Z', version: 1 } : null,
-        draftBlockers: [PAYLOAD],
-      });
+    const draft = renderDraftHtml(hostile, { contentHash: 'deadbeef', blockers: [PAYLOAD] });
+    // The client view is built by the allowlist (which re-validates with Zod) and then rendered.
+    const client = renderClientHtml(buildClientReport(hostile, 'a'.repeat(64), { reviewer: `R${PAYLOAD}`, approvedAt: '2026-12-08T00:00:00Z', version: 1 }));
+    for (const doc of [draft, client]) {
       assertInert(doc);
       expect(doc).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     }

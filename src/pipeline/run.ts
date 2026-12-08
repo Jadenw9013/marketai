@@ -15,7 +15,7 @@ import {
 import { canTransition, type AssessmentState } from '../domain/states.js';
 import { SPEC_VERSIONS } from '../analysis/instructions.js';
 import { normalizeDomain, urlBelongsToDomain } from '../policy/url.js';
-import { writeDraftArtifacts } from '../reports/approval.js';
+import { refreshCurrentDesignation, writeDraftArtifacts } from '../reports/approval.js';
 import { buildInitialReport, contentHash } from '../reports/build.js';
 import { collectEvidence } from './collect.js';
 import type { PipelineDeps, RunAdapters } from './context.js';
@@ -323,12 +323,12 @@ export async function runPipeline(deps: PipelineDeps, adapters: RunAdapters, ass
 }
 
 export function operatorResolveIdentity(deps: PipelineDeps, assessmentId: string, candidateId: string, note: string, reviewer: string): void {
-  const a = deps.store.getAssessment(assessmentId);
-  if (a.state !== 'identity_ambiguous') throw new GiError('NOT_AMBIGUOUS', `Assessment is ${a.state}, not identity_ambiguous.`);
   if (!note.trim()) throw new GiError('REASON_REQUIRED', 'Record how the identity was confirmed (--note).');
-  const candidate = deps.store.listCandidates(assessmentId).find((c) => c.id === candidateId);
-  if (!candidate) throw new GiError('NOT_FOUND', `Candidate ${candidateId} is not a candidate for this assessment.`);
-  deps.store.transaction(() => {
+  deps.store.writeTransaction(() => {
+    const a = deps.store.getAssessment(assessmentId);
+    if (a.state !== 'identity_ambiguous') throw new GiError('NOT_AMBIGUOUS', `Assessment is ${a.state}, not identity_ambiguous.`);
+    const candidate = deps.store.listCandidates(assessmentId).find((c) => c.id === candidateId);
+    if (!candidate) throw new GiError('NOT_FOUND', `Candidate ${candidateId} is not a candidate for this assessment.`);
     deps.store.setIdentityChoice(assessmentId, { candidateId, note, reviewer, at: deps.now().toISOString() });
     deps.store.transition(assessmentId, 'resolving_identity', { kind: 'operator', reviewer, command: 'identity-resolve' }, `Operator selected ${candidate.candidate_key}: ${note}`);
   });
@@ -336,7 +336,7 @@ export function operatorResolveIdentity(deps: PipelineDeps, assessmentId: string
 
 export function operatorRejectIdentity(deps: PipelineDeps, assessmentId: string, note: string, reviewer: string): void {
   if (!note.trim()) throw new GiError('REASON_REQUIRED', 'A note is required.');
-  deps.store.transaction(() => {
+  deps.store.writeTransaction(() => {
     deps.store.setFailureReason(assessmentId, `Identity rejected by operator: ${note}`);
     deps.store.transition(assessmentId, 'blocked', { kind: 'operator', reviewer, command: 'identity-reject' }, note);
   });
@@ -344,5 +344,8 @@ export function operatorRejectIdentity(deps: PipelineDeps, assessmentId: string,
 
 export function cancelAssessment(deps: PipelineDeps, assessmentId: string, reason: string, reviewer: string): void {
   if (!reason.trim()) throw new GiError('REASON_REQUIRED', 'A reason is required.');
-  deps.store.transition(assessmentId, 'cancelled', { kind: 'operator', reviewer, command: 'cancel' }, reason);
+  deps.store.writeTransaction(() => {
+    deps.store.transition(assessmentId, 'cancelled', { kind: 'operator', reviewer, command: 'cancel' }, reason);
+    refreshCurrentDesignation(deps, assessmentId);
+  });
 }

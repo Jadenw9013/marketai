@@ -11,11 +11,14 @@ CLI: `.\gi <cmd>` (PowerShell/cmd) or `./gi <cmd>` (bash). In PowerShell,
 `npm run gi -- …` drops the `--`, so use the wrapper. Runbook: `docs/runbook.md`.
 - `.\gi fixtures` — list synthetic fixture cases
 - `.\gi assess --fixture <case>` / `--all` — run the pipeline and write drafts
-- `.\gi help` — every command (review, approve, export, identity, resume, cancel)
+- `.\gi help` — every command (review, approve, export, verify, identity, resume, cancel)
 - `npm test` — Vitest suite · `npm run typecheck` — tsc · `npm run check` — both
+- `npx tsx scripts/make-review-samples.ts` — regenerate synthetic `review-samples/`
 
 Runtime data (SQLite + reports) goes to `./data` (override with `GI_DATA_DIR`). It is
-gitignored and private.
+gitignored and private. Artifacts split by audience: `internal/` (drafts, approved
+assessment record) vs `client/` (client report HTML+JSON from one allowlisted
+selection, plus `CURRENT.json`). Never put raw evidence excerpts in client output.
 
 ## Hard boundaries (code-enforced; do not weaken)
 - Analyst/critic get bounded evidence only: no network, shell, fs, messaging, CRM,

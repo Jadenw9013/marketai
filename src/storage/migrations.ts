@@ -205,4 +205,26 @@ CREATE TRIGGER approvals_no_update BEFORE UPDATE ON approvals BEGIN SELECT RAISE
 CREATE TRIGGER approvals_no_delete BEFORE DELETE ON approvals BEGIN SELECT RAISE(ABORT, 'approvals are immutable'); END;
 `,
   },
+  {
+    id: 2,
+    name: 'approval-binding-and-export-audiences',
+    sql: `
+-- Approval binds to the evidence state and manifest it was granted against,
+-- not only to the report version and content hash.
+ALTER TABLE approvals ADD COLUMN evidence_set_hash TEXT;
+ALTER TABLE approvals ADD COLUMN manifest_id TEXT;
+ALTER TABLE approvals ADD COLUMN manifest_hash TEXT;
+
+-- kind 'approved' = client report (html + json) plus the internal assessment record.
+ALTER TABLE exports ADD COLUMN approval_id TEXT;
+ALTER TABLE exports ADD COLUMN record_path TEXT;
+ALTER TABLE exports ADD COLUMN html_sha256 TEXT;
+ALTER TABLE exports ADD COLUMN json_sha256 TEXT;
+ALTER TABLE exports ADD COLUMN record_sha256 TEXT;
+CREATE INDEX exports_html_sha ON exports (html_sha256);
+CREATE INDEX exports_json_sha ON exports (json_sha256);
+CREATE TRIGGER exports_no_update BEFORE UPDATE ON exports BEGIN SELECT RAISE(ABORT, 'export records are immutable'); END;
+CREATE TRIGGER exports_no_delete BEFORE DELETE ON exports BEGIN SELECT RAISE(ABORT, 'export records are immutable'); END;
+`,
+  },
 ];

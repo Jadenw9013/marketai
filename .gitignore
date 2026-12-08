@@ -9,3 +9,9 @@ data/
 .env
 .env.*
 coverage/
+# The empty template is safe to commit.
+!.env.example
+# Generated review material (rebuild with scripts/make-review-samples.ts) and archives.
+review-samples/
+*.zip
+.vitest/

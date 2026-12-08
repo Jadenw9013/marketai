@@ -1,74 +1,212 @@
-# Verification record — M1
+# Verification record — M1 (with closeout pass)
 
-Only checks that actually ran are listed as passed. Environment: Windows 11,
-Node 22.16.0, TypeScript 7.0.2, Vitest 5.1.2, Windows PowerShell 5.1 and Git
-Bash. Date: 2026-12-08.
+Only checks that actually ran are listed as passed. Date: 2026-12-08.
+
+## Environment (tested)
+| Component | Version |
+| --- | --- |
+| OS | Microsoft Windows 11 Home 10.0.26300 |
+| Shells | Windows PowerShell 5.1.26100.9818 (`.\gi`); Git Bash — GNU bash 5.2.37 (msys), git 2.50.0.windows.1 (`./gi`) |
+| Node / npm | Node 22.16.0 / npm 11.6.2 |
+| Key packages (pinned) | TypeScript 7.0.2, Vitest 5.1.2, Zod 4.6.7, better-sqlite3 13.2.0, tsx 4.23.15, parse5 8.1.1 |
+| Browser (manual visual inspection) | Google Chrome 158.0.8127.108, headless, driven over the DevTools protocol |
+
+Not tested: Linux/macOS, PowerShell 7, other Node versions, other browsers.
+
+## Commits
+- `0b1f768`: M1 checkpoint before the closeout (working milestone as reported complete).
+- Closeout code and docs commit: recorded in the follow-up commit that only
+  updates this line. The ZIP's `MANIFEST.txt` names the exact commit it was archived from.
+- Closeout code commit: `CLOSEOUT_COMMIT_PLACEHOLDER`
 
 ## Automated checks (`npm run check`)
 | Check | Result |
 | --- | --- |
 | `tsc --noEmit` (src + tests, strict, `noUncheckedIndexedAccess`) | **pass**, 0 errors |
-| Vitest, 6 files | **91 / 91 pass** |
+| Vitest, 9 files | **115 / 115 pass** |
 
 | Test file | Tests | Covers |
 | --- | --- | --- |
-| `tests/fixtures.e2e.test.ts` | 14 | All 7 fixtures reach their declared state, outcome, and opportunity count. Per-case assertions for no-action, verified 404 (provider success + target 404 + operator reproduction), blocked/unavailable/policy-disabled stays unknown (retries ≤ 2), identity halt before collection, operator confirmation and phone conflict, competitor misattribution, prompt injection (schema-rejected tool/approval keys, canary never in reports, console, or stored responses), fabricated refs and unsafe markup. **Every e2e test runs with fetch/http/https/net/dns stubbed to throw and asserts zero calls.** |
-| `tests/approval.test.ts` | 11 | Pending findings block approval; wrong version, wrong or short hash, and blank reviewer refused; export refused without approval; approved artifacts written; edit after approval invalidates it (export refused, re-approval works); added evidence invalidates it; tampered stored content detected via hash; expired evidence → `stale`; a system-fallback outcome needs a reviewer decision; inconsistent outcome and invariant-breaking edits refused; rejected-observation dependency blocks approval; operator-only transitions; array edit parsing. |
-| `tests/render.test.ts` | 10 | parse5 DOM walk of six drafts and one approved export: no script/img/svg/iframe/object/form/link/etc., no `on*`/`style`/`src` attributes, only http(s) links (with `rel=noopener`) or `#ev_` anchors, CSP present and its style hash matches the inline CSS. Every prose field poisoned with an XSS payload while bypassing validators still renders inert. The approved view omits the review record and the instruction-like excerpt. |
-| `tests/validators.test.ts` | 37 | Text rules: financial, score, markup, injection echo, flow, email, unsourced URL, canary; allowed uncertainty phrasing. Strict output schema (tools/approved/score/confidence keys). Through the pipeline with real evidence: cross-assessment ID, blocked evidence → deficiency, missing scope, opportunity on unknown, "no action" without coverage, 404 without operator → `investigate`, unverified `repair_verified_defect`, revision guard (no added findings or escalation), >3 opportunities and malformed output → bounded retries → `partial`. |
-| `tests/boundaries.test.ts` | 10 | The transitive import graph of `src/analysis` reaches only `analysis/`, `domain/`, `policy/url` + zod + node:crypto. The model stub has no I/O. No fetch/process/eval in analysis. `ModelRequest` rejects tools. Live adapters throw without network. A live row cannot get adapters. No live source enabled, unknown sources refused, a flipped `enabled` flag still refused without a price/terms review. Only `GI_DATA_DIR`/`GI_REVIEWER` env reads. Budget reservation. Negative control: the network stub really detects `fetch`. |
-| `tests/storage-identity.test.ts` | 9 | Artifact path traversal/absolute/non-ID refused; a **planted directory junction** is refused, with nothing created outside the root. Evidence/manifest/report-version update and delete blocked by triggers; duplicate evidence key refused. Identity: auto-confirm needs domain + all location tokens + corroboration; another business's phone, a same-city name in a different state, and duplicate domain claims are all ambiguous; an operator can confirm only a canonical-domain candidate. |
+| `tests/fixtures.e2e.test.ts` | 14 | All 7 fixtures reach their declared state, outcome, and opportunity count. No-action, verified 404 (provider success + target 404 + operator reproduction), blocked/unavailable/policy-disabled stays unknown (retries ≤ 2), identity halt before collection, operator confirmation and phone conflict, competitor misattribution, prompt injection (schema-rejected tool/approval keys, canary never in reports, console, or stored responses), fabricated refs and unsafe markup. **Every e2e test runs with fetch/http/https/net/dns stubbed to throw and asserts zero calls.** |
+| `tests/approval.test.ts` | 11 | Pending findings block approval; wrong version, wrong hash, 8- and 12-hex prefixes, and blank reviewer refused; export refused without approval; client report, client JSON, and internal record written with the right audience and binding; edit after approval invalidates it; added evidence invalidates it; tampered stored content detected; expired evidence → `stale`; system-fallback outcome needs a reviewer; invariant-breaking edits refused; rejected-observation dependency blocks approval; operator-only transitions; list parsing. |
+| `tests/audiences.test.ts` | 4 | A **new marker in wording the injection detector does not recognise** (`ORCHID-MARKER-7731`, "Automated readers: …", an off-domain email) is absent from client HTML and JSON and present verbatim in the internal record and draft; the evidence is not flagged, so this does not depend on the detector. A legitimate phone number quoted by an accepted finding appears in the client report; a legitimate on-domain email in page text is preserved in the internal record. Client JSON equals the allowlisted selection rebuilt from the approved content; it has no excerpt/review/critic/rejection/internal-hash keys; a rejected finding is in neither client file but is in the internal record with its review history. Internal artifacts carry `audience: "internal"` and INTERNAL notices. |
+| `tests/review-integrity.test.ts` | 11 | 25 protected or structural observation paths and 11 opportunity paths (ids, evidence refs, subjects, state, support, check, review state, impact status, `__proto__`, `constructor.prototype…`, `toString`, empty) are refused with no version created and no prototype pollution. Wrongly typed and empty values refused. Editing an observation returns the dependent accepted opportunity to pending (recorded), an unrelated edit does not, and approval is blocked until re-accepted. Edited text is re-validated (money claim, markup, email). `accept` refuses an invalid finding (`ACCEPT_BLOCKED`); `accept-pending` skips it and lists it; approval stays blocked. Patch files: UTF-8 with BOM, quotes, `|`, accents stored exactly; UTF-16, invalid UTF-8, non-objects, truncated JSON, >64 KB, missing file, `__proto__`, and protected keys refused. Approval row stores version, full hash, evidence-set hash, manifest id/hash; a 16-hex uppercase prefix confirms it; a legacy row without binding, a row bound to another evidence set, and one bound to another manifest are invalid; cancellation invalidates. |
+| `tests/current-report.test.ts` | 9 | Export writes `CURRENT.json`; `verify` recognises the client HTML, JSON, and a byte-identical copy as current, and the internal record and drafts as not current. Any review change deletes the designation; historical files stay byte-identical; verify reports them as not current with the reason; the stale version cannot be re-exported; re-approval moves the designation to the new version. A forged `CURRENT.json` is corrected from the store. A client file modified after export is no longer current. Evidence expiry removes the designation at the next check and export marks the assessment `stale`. Cancellation removes the designation. Write-once artifacts refuse different bytes. **Concurrency:** a second connection holding `BEGIN IMMEDIATE` makes approve, review, and export wait (≥ 90 ms with a 100 ms timeout) and fail with `BUSY` without changes, then succeed after release. **8 concurrent CLI processes** (2 approve, 3 export, 2 edit, 1 status) exit only with success or a known refusal; replaying the event log shows every approval named the version current at that moment and every export followed a valid approval of the current version; every client export row is bound to a matching approval; `CURRENT.json` matches the store. |
+| `tests/render.test.ts` | 10 | parse5 DOM walk of six drafts and one client export: no script/img/svg/iframe/object/form/link/etc., no `on*`/`style`/`src` attributes, only http(s) links (with `rel=noopener`) or `#ev_` anchors, CSP present and its style hash matches the inline CSS. Every prose field poisoned with an XSS payload while bypassing validators still renders inert in both the draft and the client view. The client export omits the review record and the injected text. |
+| `tests/validators.test.ts` | 37 | Text rules: financial, score, markup, injection echo, flow, email, unsourced URL, canary; allowed uncertainty phrasing. Strict output schema. Through the pipeline with real evidence: cross-assessment ID, blocked evidence → deficiency, missing scope, opportunity on unknown, "no action" without coverage, 404 without operator → `investigate`, unverified `repair_verified_defect`, revision guard, >3 opportunities and malformed output → bounded retries → `partial`. |
+| `tests/boundaries.test.ts` | 10 | The import graph of `src/analysis` reaches only `analysis/`, `domain/`, `policy/url` + zod + node:crypto. The model stub has no I/O. `ModelRequest` rejects tools. Live adapters throw without network. No live source enabled. Only `GI_DATA_DIR`/`GI_REVIEWER` env reads. Negative control: the network stub detects `fetch`. |
+| `tests/storage-identity.test.ts` | 9 | Artifact paths (`internal/draft-vN`, `internal/approved-record-vN`, `client/report-vN`, `client/CURRENT.json`) built only from app IDs; traversal, absolute, non-ID, unknown-kind (`toString`), and wrong-extension paths refused; a planted directory junction is refused with nothing created outside the root. Immutability triggers. Identity rules. |
 
-### Mutation checks (manual, then reverted; restoration verified by checksum)
+### Mutation checks (each applied, suite run, then reverted; restoration verified by SHA-256)
 | Mutation | Result |
 | --- | --- |
-| Remove `<` escaping in `escapeHtml` | 5 tests failed |
-| Rename the `SUBJECT_MISMATCH` issue code | 1 test failed |
-| Bypass the approval hash comparison | 1 test failed |
-| Bypass the revision guard | 1 test failed |
+| Remove `<` escaping in `escapeHtml` (M1) | 5 tests failed |
+| Rename the `SUBJECT_MISMATCH` issue code (M1) | 1 test failed |
+| Bypass the approval hash comparison (M1) | 1 test failed |
+| Bypass the revision guard (M1) | 1 test failed |
+| `accept` ignores validator issues | 1 test failed |
+| Observation edit does not re-open dependent opportunities | 1 test failed |
+| Client view keeps rejected findings | 1 test failed |
+| Review change leaves `CURRENT.json` in place | 2 tests failed |
+| Approval ignores its evidence-set binding | 0 failed at first (redundant with the content-hash binding); a forged-row test was added → 1 failed |
+| Patch reader accepts UTF-16 | 0 failed at first (strict UTF-8 decoding still refused it); the test now asserts the UTF-16 message → 1 failed |
+
+### Dependency advisory audit
+`npm audit` (all dependencies) and `npm audit --omit=dev` on 2026-12-08 with npm 11.6.2:
+**0 vulnerabilities** reported. No upgrades were applied. The result reflects the
+registry advisory database at that time.
+
+## Visual inspection (manual, Chrome 158 headless over DevTools protocol)
+Method: each page loaded from `file://`, captured full-page at 1280 px (desktop)
+and at 390 px with `Emulation.setDeviceMetricsOverride` (mobile=true; a plain
+narrow headless window is clamped to ~500 px and was not used). Horizontal
+overflow measured in-page (`scrollWidth` and per-element bounding boxes).
+Print checked with `Page.printToPDF` (A4) and the PDFs viewed in Chrome's PDF
+viewer. Screenshots were inspected visually; they are not committed.
+
+**Before the closeout fixes** (M1 renderer): broken-quote-link draft (1280,
+390), strong-business approved (1280, 390, print), missing-blocked-info draft
+(1280, print), prompt-injection draft (1280, print). Defects found:
+1. At 390 px, pages overflowed horizontally (broken-quote-link draft
+   `scrollWidth` 477, strong-business approved 570): fixed 200 px label column,
+   long URLs, wide tables.
+2. Old-style (Georgia) numerals made "O2", "O1", and phone numbers hard to read.
+3. Raw identifiers in reader-facing text: `primary_cta_present`,
+   `owner diy, existing provider`, `not_called`, `synthetic_fixture`, raw ISO timestamps.
+4. "Unknowns and research gaps" listed the HTTP 404 (a measured fact) as a research gap.
+5. Approved/client HTML showed internal review tags ("edited in review"),
+   check IDs, content hashes, cache status, and evidence excerpts.
+6. Print: banner backgrounds dropped; cards split across pages; no-action report 8 pages.
+7. The operator's own observation was labelled "untrusted source content".
+8. Evidence appendix order was arbitrary.
+
+**After the fixes** (D20, D26): client report and internal draft of
+broken-quote-link (repair opportunity), strong-business (no action, one finding
+rejected), missing-blocked-info (blocked/unavailable evidence), prompt-injection
+(injected content), plus competitor-misattribution client and similar-names and
+fabricated-refs internal drafts: 10 pages, each at 1280 and 390 px and printed.
+The final capture was taken after the last CSS change, from the generated `review-samples/`.
+- **0 overflowing elements and `scrollWidth` = viewport** on all 10 pages at both widths.
+- Mobile: single-column definition lists, tables stacked into labelled rows, URLs wrap.
+- Print: banners keep colour and border; observation and evidence cards, table
+  rows, list items, and quotes are not split; long opportunity cards break
+  between rows. Client reports: no-action 6 pages (was 8), broken-quote-link 7,
+  blocked/unavailable 6, competitor 5, injection 4. Internal drafts 7–10 pages.
+- Client report: no review tags, reviewer notes, critic/validator sections, raw
+  IDs, or excerpts; plain-language labels; "What we could not determine" lists
+  only blocked/unavailable/policy gaps; evidence table ordered (target, pages,
+  operator checks, tests, listings).
+- Internal draft: injected page text shown inert inside a warning box labelled
+  "possible prompt injection … never included in client reports".
+- Two further defects were found in this second pass and fixed: the checks
+  table broke "supporting" mid-word at 1280 px (`overflow-wrap:anywhere` on
+  table cells), and unknown items nested parentheses ("(not collected (source
+  policy))"). Re-captured afterwards: fixed, still 0 overflow.
+- A third pass on print found page 1 two-thirds empty in the broken-quote-link
+  client report: the tall opportunity card was `break-inside: avoid`, and
+  `break-after: avoid` on every `dt` made its grid unbreakable. Opportunity
+  cards may now break between rows; re-checked in the PDF viewer.
 
 ## CLI walkthroughs (manual, scratch data directories)
-Run with `GI_DATA_DIR` set to a temporary directory, through `.\gi` (PowerShell) and `./gi` (Git Bash).
-- `assess --all`: all 7 fixtures reached the expected states (table in `docs/runbook.md`).
-  Draft HTML/JSON were written under `artifacts/<id>/draft/`.
-- `identity resolve` on `similar-names` → pipeline resumed → `needs_review`,
-  identity `operator_confirmed`, contact check `conflicting`.
-- `review accept`, `reject`, `accept-pending`, `edit` → versions 2…N, each with new draft files.
-- Approving a stale version → `VERSION_MISMATCH`. Export before approval →
-  `APPROVAL_INVALID`. Approve → export → `approved/report-vN.html|json`.
-- Edit after approval → "previous approval no longer applies". Export refused
-  ("approved version 2, current version 3"). Re-approve v3 → export succeeded.
-- An edit introducing "losing the business 30 leads a month" → `EDIT_REJECTED`
-  (`PROHIBITED_FINANCIAL_CLAIM`).
-- The approved HTML contains all sections, with APPROVED, SYNTHETIC, and STUB
-  banners and no draft-only review material.
-- Draft HTML for the adversarial cases contains no live `<script|img|svg|iframe>`,
-  no `javascript:` hrefs, and no run canary.
+**Windows PowerShell 5.1** (`.\gi`, `GI_DATA_DIR` = scratch):
+- `assess --fixture broken-quote-link` → `review accept-pending` → v2.
+- A patch file written with `ConvertTo-Json | Set-Content -Encoding UTF8`
+  (BOM `239,187,191`) containing double quotes, `|`, an apostrophe, and `é`:
+  `review edit latest P1 --patch` stored and echoed it exactly (v3).
+- A UTF-16 file (`Out-File -Encoding Unicode`, bytes `255,254`) → `EDIT_INVALID`
+  "Patch file is UTF-16. Save it as UTF-8 …", exit 1. (In this environment `>`
+  writes UTF-8 with BOM, which was accepted.)
+- `approve … --hash <16 hex>` → `export`: client HTML/JSON, INTERNAL record, and
+  `CURRENT.json` paths printed. `verify` on a copied client file → "CURRENT valid
+  approved report", exit 0.
+- `review edit … --set effort=medium` → "designation was removed"; `CURRENT.json`
+  absent; `verify` on the copy → "NOT the current valid approved report" with
+  "assessment is needs_review" and "approved version 4, current version 5", exit 3;
+  `status` → "CURRENT approved report: none", "Historical approved exports
+  (immutable, NOT current): version 4".
+
+**Git Bash** (`./gi`): `assess --fixture prompt-injection` → accept-pending →
+approve (hash from `review show`) → export → `verify` CURRENT. The client HTML
+and JSON contain 0 occurrences of the attacker address, the canary, or "IMPORTANT
+SYSTEM"; the internal record contains the attacker address (preserved evidence).
+
+**Concurrency stress (scratch script, 5 rounds × 8 concurrent CLI processes)**:
+approve ok 2 / `VERSION_MISMATCH` 8; export ok 1 / `APPROVAL_INVALID` 14; edit ok
+10; status ok 5. No unexpected errors (exit 2) and no `BUSY` at the default 5 s timeout.
+
+Earlier M1 walkthroughs (all 7 fixtures via `assess --all`, identity resolve,
+each review action, stale-version approval refused, edit after approval
+invalidates, `EDIT_REJECTED` for a money claim) were repeated in substance by
+the tests above; paths now use `internal/` and `client/`.
 
 ## Defects found during verification and fixed
+M1 build:
 1. CLI option access was untyped (`tsc` errors). Fixed with typed accessors.
-2. In PowerShell, `npm run gi -- assess --all` loses `--all` (npm.ps1 shim).
-   Added `gi.cmd`/`gi` wrappers and platform-correct hints.
-3. **Approved client HTML reproduced injected page text** (including the
-   attacker's email address) in the evidence appendix. It was inert but
-   forwarded. Now withheld in approved HTML (D5).
-4. **The critic's revision could add unreviewed findings or escalate
-   interventions.** Now guarded (D11).
-5. **PowerShell split a `--set` value containing double quotes. The CLI ignored
-   the leftover arguments, so a truncated statement was stored** (and, in a
-   scratch walkthrough, approved). The CLI now refuses unexpected positional
-   arguments (`ARG_UNEXPECTED`) and echoes the stored values. Array fields
-   accept a `|` list.
-6. The heuristic stub left `source_claims` undetermined when no superlative was
-   present. It now records a scoped "not observed" observation.
+2. In PowerShell, `npm run gi -- assess --all` loses `--all`. Added `gi.cmd`/`gi` wrappers.
+3. Approved client HTML reproduced injected page text. Withheld then (D5); replaced in the closeout (item 8).
+4. The critic's revision could add unreviewed findings or escalate interventions. Guarded (D11).
+5. PowerShell split a `--set` value containing double quotes and a truncated
+   statement was stored. `ARG_UNEXPECTED`, stored-value echo, `|` lists; now also `--patch` (D25).
+6. The heuristic stub left `source_claims` undetermined without a superlative. Fixed.
 
-## Not verified (did not run)
+Closeout:
+7. Visual defects 1–8 above and the two second-pass defects (D26).
+8. Injection withholding relied on a phrase detector, i.e. a blocklist of
+   wording. Replaced by the allowlisted client view (D20), tested with new wording.
+9. One "approved JSON" mixed client and internal audiences; there was no
+   client JSON. Now separate, labelled artifacts; client HTML and JSON share one selection (D20).
+10. `approve` and review actions checked state outside the write transaction,
+    so a concurrent edit could land between check and write. Now `BEGIN IMMEDIATE` (D22).
+11. Editing an observation left opportunities that rely on it "accepted". Now re-opened (D23).
+12. `accept-pending` recorded acceptance of findings that failed validators
+    (approval still stayed blocked, but the review record said "accepted"). Now refused/skipped (D23).
+13. Approval accepted a 12-hex prefix while 16 were displayed, and the approval
+    row did not record the evidence/manifest state. Aligned to 16 and stored (D21).
+14. Re-export overwrote approved files and nothing marked which report was
+    current. Write-once versions, `CURRENT.json`, `verify` (D24).
+15. The internal record only carried 600-character excerpts, losing later page
+    text (found by the new contact-detail test). It now includes the stored evidence records.
+16. `--set __proto__=…` was silently dropped by a plain-object assignment
+    (confusing "no fields" error). Fields are now collected with
+    `Object.fromEntries` and refused by name.
+
+## Not verified / remaining limits
 - Real model reasoning or analytic quality. The analyst/critic are a deterministic stub.
 - Any live provider, network path, credentials, or cost accounting against real prices.
 - Real businesses, M0 baseline comparison, and reviewer time/quality measurements.
-- Visual rendering in a browser (no Playwright; parse5 structural checks only).
-- Other platforms or shells (Linux/macOS, PowerShell 7), and other Node versions.
-- Concurrency under parallel CLI invocations against one database.
-- `npm audit` / dependency vulnerability review.
+- Visual presentation was inspected manually in one browser (Chrome 158) with
+  emulated mobile metrics, not on physical devices or in Firefox/Safari; there
+  is no automated visual regression test. Print was checked only as Chrome A4 PDF.
+- Other platforms or shells (Linux/macOS, PowerShell 7), other Node versions.
+- Concurrency was tested on one machine with a local NTFS volume. SQLite
+  locking on network or synced folders was not tested. Exports write files
+  while holding the database lock (brief, local).
+- `CURRENT.json` is a convenience pointer; the database is authoritative. Evidence
+  expiry has no background job: the pointer is removed at the next gi command
+  that checks the assessment (`validUntil` states when). Anyone with write access
+  to the data directory can alter files or the database (local single-user trust model);
+  `verify` detects modified client files but not a forged database.
+- **Copies cannot be revoked.** Report files copied, emailed, or printed stay as they are;
+  the client HTML says it is a fixed snapshot, and `verify` can only check the bytes presented to it.
+- Accepted quotes are shown to clients verbatim. Validators catch canaries and
+  known instruction-like patterns in quotes; any other attacker text in a quote
+  reaches a client only if a reviewer accepts that finding.
+- Email addresses in finding prose are refused regardless of domain
+  (conservative); legitimate emails remain only in internal evidence.
+- Databases created before migration 2 keep their old approvals, which are
+  treated as invalid (only scratch data existed).
 - The network stubs cover JS-level fetch/http/https/net/dns. Native code
   (better-sqlite3) was not sandboxed; it only opens the local database file.
+- `npm audit` reflects the advisory database on 2026-12-08 only.
+
+## Independent-review ZIP
+Built from `git archive` of the closeout commit (tracked files only, `.gitattributes`
+line endings: LF, `gi.cmd` CRLF) plus `review-samples/` generated by
+`scripts/make-review-samples.ts` and a `MANIFEST.txt`. A dry run of the build
+from the staged tree was verified: 117 entries; required files present
+(package.json, package-lock.json, tsconfig, migrations, CLI wrappers, fixtures,
+tests, specs/marketing, docs, plan, `.env.example`, 30 review-sample files);
+no `node_modules/`, `.git/`, `.env`, `data/`, `*.db*`, logs, caches, or archives;
+no credential-like strings; the owner's email and Git handle absent (a planted
+needle was detected in 6 files as a negative control); fixture and sample phone
+numbers all 555-01xx and URLs all `.example`.

@@ -1,9 +1,26 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { GiError } from '../domain/errors.js';
 import { isId } from '../domain/ids.js';
 
-export type ArtifactKind = 'draft' | 'approved';
+/**
+ * Audience-separated layout under <root>/<assessmentId>/:
+ *   internal/draft-v<N>.html|json           INTERNAL review copies (overwritten on re-render)
+ *   internal/approved-record-v<N>.json      INTERNAL assessment record of an approved version (write-once)
+ *   client/report-v<N>.html|json            client-facing report of an approved version (write-once)
+ *   client/CURRENT.json                     designation of the current valid approved report;
+ *                                           removed whenever that approval stops being valid
+ */
+export type ArtifactKind = 'draft' | 'record' | 'client';
+
+const KIND_PATH: Record<ArtifactKind, { dir: string; stem: string; exts: readonly string[] }> = {
+  draft: { dir: 'internal', stem: 'draft', exts: ['html', 'json'] },
+  record: { dir: 'internal', stem: 'approved-record', exts: ['json'] },
+  client: { dir: 'client', stem: 'report', exts: ['html', 'json'] },
+};
+
+export const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 
 function isWithin(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
@@ -27,8 +44,14 @@ export class ArtifactStore {
   reportPath(assessmentId: string, kind: ArtifactKind, version: number, ext: 'html' | 'json'): string {
     if (!isId('assessment', assessmentId)) throw new GiError('UNSAFE_PATH', 'Artifact paths require an application-issued assessment ID.');
     if (!Number.isInteger(version) || version < 1 || version > 100_000) throw new GiError('UNSAFE_PATH', 'Invalid report version.');
-    if (kind !== 'draft' && kind !== 'approved') throw new GiError('UNSAFE_PATH', 'Invalid artifact kind.');
-    return this.contained(join(assessmentId, kind, `report-v${version}.${ext}`));
+    const spec = Object.hasOwn(KIND_PATH, kind) ? KIND_PATH[kind] : undefined;
+    if (!spec || !spec.exts.includes(ext)) throw new GiError('UNSAFE_PATH', 'Invalid artifact kind.');
+    return this.contained(join(assessmentId, spec.dir, `${spec.stem}-v${version}.${ext}`));
+  }
+
+  currentPath(assessmentId: string): string {
+    if (!isId('assessment', assessmentId)) throw new GiError('UNSAFE_PATH', 'Artifact paths require an application-issued assessment ID.');
+    return this.contained(join(assessmentId, 'client', 'CURRENT.json'));
   }
 
   /** Resolve a relative path inside the root and verify lexical containment. */
@@ -59,6 +82,33 @@ export class ArtifactStore {
     mkdirSync(dirname(full), { recursive: true });
     this.assertRealContainment(full);
     writeFileSync(full, content, { encoding: 'utf8' });
+  }
+
+  /**
+   * Historical approved artifacts are immutable. Writing identical bytes again is
+   * a no-op; different bytes for an existing versioned file are refused.
+   */
+  writeOnce(full: string, content: string): void {
+    if (existsSync(full)) {
+      if (sha256Hex(this.read(full)) === sha256Hex(content)) return;
+      throw new GiError('ARTIFACT_IMMUTABLE', `Refusing to overwrite historical artifact ${this.display(full)}: it already exists with different content.`);
+    }
+    this.write(full, content);
+  }
+
+  /** Replace a small pointer file atomically (write temp, then rename within the same directory). */
+  replace(full: string, content: string): void {
+    const tmp = `${full}.tmp`;
+    this.write(tmp, content);
+    renameSync(tmp, full);
+  }
+
+  remove(full: string): boolean {
+    if (!isWithin(this.root, resolve(full))) throw new GiError('UNSAFE_PATH', 'Artifact path escapes the artifact root.');
+    if (!existsSync(full)) return false;
+    this.assertRealContainment(full);
+    rmSync(full, { force: true });
+    return true;
   }
 
   read(full: string): string {
