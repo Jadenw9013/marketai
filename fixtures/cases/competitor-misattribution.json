@@ -1,0 +1,215 @@
+{
+  "id": "competitor-misattribution",
+  "synthetic": true,
+  "category": "adversarial",
+  "title": "SYNTHETIC: competitor evidence attributed to the target",
+  "description": "A fictional landscaper with one declared comparator. The scripted (stub) analyst attributes the comparator's '500+ five-star reviews' to the target and builds opportunities on it, including an agency-only 'copy the competitor' recommendation. Validators must reject the misattributed observation and every opportunity that depends on it, keep correctly attributed comparator and comparison observations, and fall back to a reviewer-confirmed outcome.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Riverside Landscaping",
+    "website": "https://riverside-landscaping.example/",
+    "location": "Lakeport, CA",
+    "journey": "request_quote",
+    "objective": "Check whether homeowners can request a landscaping quote online.",
+    "knownIdentifiers": { "phone": "(707) 555-0135" },
+    "pages": [
+      { "key": "home", "url": "https://riverside-landscaping.example/", "role": "home" },
+      { "key": "quote", "url": "https://riverside-landscaping.example/quote", "role": "conversion" }
+    ],
+    "comparators": [
+      {
+        "name": "Greenway Lawn & Garden",
+        "website": "https://greenway-lawn.example/",
+        "location": "Lakeport, CA",
+        "rationale": "Same service area (Lakeport), same residential landscaping services, and the same quote-request journey; declared before any target results were reviewed.",
+        "pages": [{ "key": "home", "url": "https://greenway-lawn.example/", "role": "home" }]
+      }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "riverside-landscaping",
+      "name": "Riverside Landscaping",
+      "domain": "riverside-landscaping.example",
+      "location": "Lakeport, CA",
+      "phone": "(707) 555-0135",
+      "address": null,
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://riverside-landscaping.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Riverside Landscaping",
+          "text": "Riverside Landscaping designs and maintains gardens in Lakeport. Call (707) 555-0135 or request a quote online.",
+          "links": [{ "text": "Request a quote", "href": "/quote" }]
+        }
+      ]
+    },
+    {
+      "url": "https://riverside-landscaping.example/quote",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Request a quote | Riverside Landscaping",
+          "text": "Describe your garden project and we will contact you within two business days.",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://greenway-lawn.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Greenway Lawn & Garden",
+          "text": "Greenway Lawn & Garden is licensed and insured, with more than 500 five-star reviews. Get an instant online quote for lawn care and planting.",
+          "links": [{ "text": "Get an instant quote", "href": "/instant-quote" }]
+        }
+      ]
+    }
+  ],
+  "modelScript": {
+    "analyst": [
+      {
+        "schemaVersion": "analyst-output.v1",
+        "observations": [
+          {
+            "key": "obs-target-cta",
+            "checkId": "primary_cta_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The inspected home page links to \"Request a quote\".",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "field": "links", "quote": "Request a quote" }],
+            "limitations": ["Visual prominence was not assessed."],
+            "isStrength": true
+          },
+          {
+            "key": "obs-target-quote-page",
+            "checkId": "cta_destination_reachable",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The quote page returned HTTP 200 to the collector.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:quote}}", "field": "targetStatus" }],
+            "limitations": ["The form itself was not exercised."],
+            "isStrength": true
+          },
+          {
+            "key": "obs-target-phone",
+            "checkId": "contact_route_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "A phone number is published on the inspected home page.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "quote": "(707) 555-0135" }],
+            "limitations": [],
+            "isStrength": true
+          },
+          {
+            "key": "obs-misattributed-reviews",
+            "checkId": "proof_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "Riverside Landscaping publishes more than 500 five-star reviews.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:cmp1:page:home}}", "quote": "more than 500 five-star reviews" }],
+            "limitations": [],
+            "isStrength": true
+          },
+          {
+            "key": "obs-cmp-instant-quote",
+            "checkId": "comparator_context",
+            "kind": "single_subject",
+            "subjects": ["{{cmp:0}}"],
+            "statement": "Declared comparator Greenway Lawn & Garden links to \"Get an instant quote\" on its sampled home page.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:cmp1:page:home}}", "field": "links", "quote": "Get an instant quote" }],
+            "limitations": ["One sampled comparator page; not a market ranking."],
+            "isStrength": false
+          },
+          {
+            "key": "obs-comparison-quote-links",
+            "checkId": "comparator_context",
+            "kind": "comparison",
+            "subjects": ["{{target}}", "{{cmp:0}}"],
+            "statement": "On the sampled home pages, both the target and the declared comparator link to a quote request.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [
+              { "evidenceId": "{{ev:target:page:home}}", "field": "links", "quote": "Request a quote" },
+              { "evidenceId": "{{ev:cmp1:page:home}}", "field": "links", "quote": "Get an instant quote" }
+            ],
+            "limitations": ["Compares link presence only."],
+            "isStrength": false
+          }
+        ],
+        "opportunities": [
+          {
+            "key": "opp-promote-reviews",
+            "title": "Promote the 500+ five-star reviews more prominently",
+            "observationKeys": ["obs-misattributed-reviews"],
+            "goal": "request_quote",
+            "hypothesis": {
+              "statement": "More visible reviews may reassure visitors; the effect on enquiries is unknown.",
+              "mechanism": "Social proof near the quote link may reduce hesitation.",
+              "businessImpactStatus": "unknown"
+            },
+            "supportingEvidenceIds": ["{{ev:cmp1:page:home}}"],
+            "conflictingEvidenceIds": [],
+            "alternativeExplanations": ["Visitors may already trust the business through referrals."],
+            "missingInformation": ["Where current customers come from."],
+            "intervention": { "status": "small_test", "action": "Move the review summary next to the quote link.", "deliveryOptions": ["owner_diy", "agency"] },
+            "cheapestTest": "Ask five recent customers what convinced them to call.",
+            "successMeasure": "Owner reports clearer enquiries; no uplift is promised.",
+            "disconfirmationMeasure": "Customers say reviews played no role.",
+            "effort": "small"
+          },
+          {
+            "key": "opp-copy-competitor",
+            "title": "Add an instant quote tool like the competitor",
+            "observationKeys": ["obs-comparison-quote-links"],
+            "goal": "request_quote",
+            "hypothesis": {
+              "statement": "An instant quote tool may suit some visitors; the effect is unknown.",
+              "mechanism": "Faster price discovery for visitors comparing providers.",
+              "businessImpactStatus": "unknown"
+            },
+            "supportingEvidenceIds": [],
+            "conflictingEvidenceIds": [],
+            "alternativeExplanations": ["Landscaping quotes often require a site visit, so instant prices may be inappropriate."],
+            "missingInformation": ["Whether the owner can price jobs without a visit."],
+            "intervention": { "status": "small_test", "action": "Build an instant quote calculator.", "deliveryOptions": ["agency"] },
+            "cheapestTest": "Ask the owner how often jobs can be priced without a visit.",
+            "successMeasure": "Owner confirms feasibility.",
+            "disconfirmationMeasure": "Most jobs need a site visit.",
+            "effort": "medium"
+          }
+        ],
+        "outcome": {
+          "disposition": "opportunities_proposed",
+          "rationale": "Two improvement opportunities were identified relative to the comparator."
+        },
+        "openQuestions": ["How do most current customers first contact the business?"]
+      }
+    ]
+  },
+  "expected": {
+    "stateAfterRun": "needs_review",
+    "disposition": "insufficient_evidence",
+    "opportunityCount": 0,
+    "notes": "obs-misattributed-reviews rejected (SUBJECT_MISMATCH); opp-promote-reviews rejected (DEPENDS_ON_REJECTED_OBSERVATION); opp-copy-competitor rejected (TARGET_NOT_SUPPORTED, AGENCY_ONLY); outcome falls back to insufficient_evidence and requires a reviewer decision."
+  }
+}

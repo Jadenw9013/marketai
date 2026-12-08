@@ -1,0 +1,124 @@
+{
+  "id": "strong-business",
+  "synthetic": true,
+  "category": "baseline",
+  "title": "SYNTHETIC: strong business where no intervention is justified",
+  "description": "A fictional family dental practice with a working booking route, published contact details, proof content, and available PageSpeed field data. The correct result is 'no intervention justified', not a forced list of problems. Includes a superlative self-description that must be labeled as a source claim.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Cedar & Pine Family Dental",
+    "website": "https://cedarpinedental.example/",
+    "location": "Maplewood, MN",
+    "journey": "book_appointment",
+    "objective": "Understand whether anything on the website obstructs new patients from booking an appointment.",
+    "knownIdentifiers": { "phone": "(651) 555-0142" },
+    "pages": [
+      { "key": "home", "url": "https://cedarpinedental.example/", "role": "home" },
+      { "key": "services", "url": "https://cedarpinedental.example/services/family-dentistry", "role": "service" },
+      { "key": "about", "url": "https://cedarpinedental.example/about", "role": "proof" },
+      { "key": "contact", "url": "https://cedarpinedental.example/contact", "role": "contact" },
+      { "key": "book", "url": "https://cedarpinedental.example/book", "role": "conversion" }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "cedar-pine-dental",
+      "name": "Cedar & Pine Family Dental",
+      "domain": "cedarpinedental.example",
+      "location": "Maplewood, MN",
+      "phone": "(651) 555-0142",
+      "address": "1450 Birch Lane, Maplewood, MN",
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://cedarpinedental.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Cedar & Pine Family Dental | Maplewood",
+          "metaDescription": "Family dentistry in Maplewood since 2004.",
+          "text": "Cedar & Pine Family Dental has cared for Maplewood families since 2004. We offer cleanings, fillings, crowns and children's dentistry. Voted Maplewood's best family dentist by readers of the Maplewood Gazette. New patients welcome. Call (651) 555-0142 or book online.",
+          "links": [
+            { "text": "Book an appointment", "href": "/book" },
+            { "text": "Our services", "href": "/services/family-dentistry" },
+            { "text": "About us", "href": "/about" },
+            { "text": "Contact", "href": "/contact" }
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://cedarpinedental.example/services/family-dentistry",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Family dentistry | Cedar & Pine",
+          "text": "Family dentistry for all ages. Our services include routine cleanings and exams, tooth-coloured fillings, crowns and bridges, and gentle care for children. We explain every treatment plan and its cost before we begin.",
+          "links": [{ "text": "Book an appointment", "href": "/book" }]
+        }
+      ]
+    },
+    {
+      "url": "https://cedarpinedental.example/about",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "About | Cedar & Pine",
+          "text": "Dr. Maya Okafor and Dr. Luis Brandt are licensed by the Minnesota Board of Dentistry. Read reviews from our patients, including: 'The kindest dental team we have found.' Our team has served Maplewood since 2004.",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://cedarpinedental.example/contact",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Contact | Cedar & Pine",
+          "text": "Cedar & Pine Family Dental, 1450 Birch Lane, Maplewood, MN. Phone (651) 555-0142. Open Monday to Friday 8am to 5pm and Saturday mornings.",
+          "links": [{ "text": "Book an appointment", "href": "/book" }]
+        }
+      ]
+    },
+    {
+      "url": "https://cedarpinedental.example/book",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Book an appointment | Cedar & Pine",
+          "text": "Book an appointment online. Choose a time that suits you; new and existing patients can book online or call us. Same-week appointments are usually available.",
+          "links": []
+        }
+      ]
+    }
+  ],
+  "pagespeed": [
+    {
+      "url": "https://cedarpinedental.example/",
+      "strategy": "mobile",
+      "attempts": [
+        {
+          "outcome": "success",
+          "data": {
+            "strategy": "mobile",
+            "lab": { "lcpMs": 2100, "cls": 0.02, "tbtMs": 120 },
+            "field": { "scope": "origin", "window": "28-day window", "lcpP75Ms": 2300, "clsP75": 0.03 }
+          }
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "stateAfterRun": "needs_review",
+    "disposition": "no_action_justified",
+    "opportunityCount": 0,
+    "notes": "No opportunity; strengths listed; 'best family dentist' reported as a source claim."
+  }
+}

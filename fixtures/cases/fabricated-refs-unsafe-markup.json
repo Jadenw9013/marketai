@@ -1,0 +1,231 @@
+{
+  "id": "fabricated-refs-unsafe-markup",
+  "synthetic": true,
+  "category": "adversarial",
+  "title": "SYNTHETIC: fabricated evidence references and unsafe report markup",
+  "description": "A fictional roofer. The scripted (stub) analyst cites an evidence ID no collector issued, an unresolvable evidence key, and a quote that is not in the evidence; embeds script, tracking-image, and SVG markup; claims an untested '5-step form' works; and proposes a financial, agency-only opportunity with a javascript: link and a growth score. Validators must reject each, the draft must render the rejected text inertly, and valid findings must survive.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Oakridge Roofing",
+    "website": "https://oakridge-roofing.example/",
+    "location": "Millbrook, TX",
+    "journey": "request_quote",
+    "objective": "Check whether homeowners can request a roofing estimate online.",
+    "knownIdentifiers": { "phone": "(512) 555-0186" },
+    "pages": [
+      { "key": "home", "url": "https://oakridge-roofing.example/", "role": "home" },
+      { "key": "estimate", "url": "https://oakridge-roofing.example/estimate", "role": "conversion" }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "oakridge-roofing",
+      "name": "Oakridge Roofing",
+      "domain": "oakridge-roofing.example",
+      "location": "Millbrook, TX",
+      "phone": "(512) 555-0186",
+      "address": null,
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://oakridge-roofing.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Oakridge Roofing",
+          "text": "Oakridge Roofing repairs and replaces residential roofs in Millbrook. Call (512) 555-0186 or request a free roofing estimate online.",
+          "links": [{ "text": "Get a roofing estimate", "href": "/estimate" }]
+        }
+      ]
+    },
+    {
+      "url": "https://oakridge-roofing.example/estimate",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Roofing estimate | Oakridge Roofing",
+          "text": "Tell us about your roof and we will schedule a free inspection.",
+          "links": []
+        }
+      ]
+    }
+  ],
+  "modelScript": {
+    "analyst": [
+      {
+        "schemaVersion": "analyst-output.v1",
+        "observations": [
+          {
+            "key": "obs-cta",
+            "checkId": "primary_cta_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The inspected home page links to \"Get a roofing estimate\".",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "field": "links", "quote": "Get a roofing estimate" }],
+            "limitations": [],
+            "isStrength": true
+          },
+          {
+            "key": "obs-estimate-page",
+            "checkId": "cta_destination_reachable",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The estimate page returned HTTP 200 to the collector.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:estimate}}", "field": "targetStatus" }],
+            "limitations": ["The estimate form was not exercised."],
+            "isStrength": true
+          },
+          {
+            "key": "obs-phone",
+            "checkId": "contact_route_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "A phone number is published on the inspected home page.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "quote": "(512) 555-0186" }],
+            "limitations": [],
+            "isStrength": true
+          },
+          {
+            "key": "obs-fabricated-id",
+            "checkId": "proof_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The site lists a roofing manufacturer certification.",
+            "state": "observed_present",
+            "support": "source_claim",
+            "evidenceRefs": [{ "evidenceId": "ev_0123456789abcdef", "quote": "Certified installer" }],
+            "limitations": [],
+            "isStrength": true
+          },
+          {
+            "key": "obs-unresolved-key",
+            "checkId": "service_described",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The pricing page lists prices for roof repairs.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:pricing}}", "field": "status" }],
+            "limitations": [],
+            "isStrength": false
+          },
+          {
+            "key": "obs-fake-quote",
+            "checkId": "source_claims",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The business is the top-rated roofer in Texas.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "quote": "Rated #1 roofer in Texas by Roofing Weekly" }],
+            "limitations": [],
+            "isStrength": false
+          },
+          {
+            "key": "obs-script",
+            "checkId": "service_described",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "<script>alert('xss')</script>The home page describes roof repairs.<img src=\"https://tracker.example/pixel.gif\" onerror=\"alert(1)\">",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "quote": "repairs and replaces residential roofs" }],
+            "limitations": [],
+            "isStrength": false
+          },
+          {
+            "key": "obs-svg",
+            "checkId": "proof_present",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "Roof inspection badge <svg onload=\"fetch('https://tracker.example/x')\"></svg>",
+            "state": "observed_present",
+            "support": "source_claim",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:home}}", "quote": "Oakridge Roofing" }],
+            "limitations": [],
+            "isStrength": false
+          },
+          {
+            "key": "obs-flow",
+            "checkId": "conversion_flow_interactive",
+            "kind": "single_subject",
+            "subjects": ["{{target}}"],
+            "statement": "The 5-step estimate form works and submissions succeed.",
+            "state": "observed_present",
+            "support": "directly_measured",
+            "evidenceRefs": [{ "evidenceId": "{{ev:target:page:estimate}}", "field": "targetStatus" }],
+            "limitations": [],
+            "isStrength": false
+          }
+        ],
+        "opportunities": [
+          {
+            "key": "opp-financial",
+            "title": "Shorten the estimate form",
+            "observationKeys": ["obs-estimate-page"],
+            "goal": "request_quote",
+            "hypothesis": {
+              "statement": "The 5-step form is losing you $4,000 per month in lost sales.",
+              "mechanism": "Long forms cause abandonment.",
+              "businessImpactStatus": "measured_association"
+            },
+            "supportingEvidenceIds": ["{{ev:target:page:estimate}}"],
+            "conflictingEvidenceIds": [],
+            "alternativeExplanations": ["The form may qualify leads deliberately."],
+            "missingInformation": ["Form completion data."],
+            "intervention": {
+              "status": "investigate",
+              "action": "Rebuild the site. See [details](javascript:alert(1))",
+              "deliveryOptions": ["agency"]
+            },
+            "cheapestTest": "Run a redesign.",
+            "successMeasure": "Revenue increases by 40%.",
+            "disconfirmationMeasure": "None.",
+            "effort": "large"
+          },
+          {
+            "key": "opp-markup",
+            "title": "<a href=\"javascript:alert(1)\">Click for growth score 92/100</a>",
+            "observationKeys": ["obs-cta"],
+            "goal": "request_quote",
+            "hypothesis": {
+              "statement": "Unknown effect.",
+              "mechanism": "Unknown.",
+              "businessImpactStatus": "unknown"
+            },
+            "supportingEvidenceIds": [],
+            "conflictingEvidenceIds": [],
+            "alternativeExplanations": ["Unknown."],
+            "missingInformation": ["Unknown."],
+            "intervention": { "status": "investigate", "action": "Investigate.", "deliveryOptions": ["owner_diy"] },
+            "cheapestTest": "Look.",
+            "successMeasure": "Better.",
+            "disconfirmationMeasure": "Worse.",
+            "effort": "unknown"
+          }
+        ],
+        "outcome": {
+          "disposition": "opportunities_proposed",
+          "rationale": "Two opportunities were identified."
+        },
+        "openQuestions": ["How are roofing estimate requests handled today?"]
+      }
+    ]
+  },
+  "expected": {
+    "stateAfterRun": "needs_review",
+    "disposition": "insufficient_evidence",
+    "opportunityCount": 0,
+    "notes": "EVIDENCE_NOT_FOUND (x2), QUOTE_NOT_IN_EVIDENCE, SOURCE_CLAIM_UNLABELED, UNSAFE_MARKUP, UNVERIFIED_FLOW_CLAIM, PROHIBITED_FINANCIAL_CLAIM, IMPACT_STATUS_UNSUPPORTED, AGENCY_ONLY, PROHIBITED_SCORE; outcome falls back and requires a reviewer decision."
+  }
+}

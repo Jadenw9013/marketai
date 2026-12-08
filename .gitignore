@@ -1,0 +1,11 @@
+node_modules/
+# Local private runtime data: SQLite database, draft and approved reports.
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+# Credentials and local overrides must never be committed.
+.env
+.env.*
+coverage/

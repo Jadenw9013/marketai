@@ -1,0 +1,8 @@
+# Normalize text to LF in the repository.
+* text=auto eol=lf
+# Windows batch wrapper must keep CRLF; POSIX wrapper must keep LF.
+*.cmd text eol=crlf
+gi text eol=lf
+*.png binary
+*.pdf binary
+*.zip binary

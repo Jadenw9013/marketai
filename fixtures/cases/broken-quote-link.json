@@ -1,0 +1,129 @@
+{
+  "id": "broken-quote-link",
+  "synthetic": true,
+  "category": "baseline",
+  "title": "SYNTHETIC: verified broken quote link",
+  "description": "A fictional plumber whose homepage 'Get a free quote' link leads to a target 404 although the provider call succeeded. An operator observation reproduces it on mobile. The expected opportunity is a small repair with alternatives and no revenue claim; a rebuild is not justified.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Brightwater Plumbing",
+    "website": "https://brightwater-plumbing.example/",
+    "location": "Riverton, OR",
+    "journey": "request_quote",
+    "objective": "Check whether visitors can request a quote from the website.",
+    "knownIdentifiers": { "phone": "(503) 555-0118" },
+    "pages": [
+      { "key": "home", "url": "https://brightwater-plumbing.example/", "role": "home" },
+      { "key": "water-heaters", "url": "https://brightwater-plumbing.example/services/water-heaters", "role": "service" },
+      { "key": "reviews", "url": "https://brightwater-plumbing.example/reviews", "role": "proof" },
+      { "key": "contact", "url": "https://brightwater-plumbing.example/contact", "role": "contact" },
+      { "key": "quote", "url": "https://brightwater-plumbing.example/get-a-quote", "role": "conversion" }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "brightwater-plumbing",
+      "name": "Brightwater Plumbing",
+      "domain": "brightwater-plumbing.example",
+      "location": "Riverton, OR",
+      "phone": "(503) 555-0118",
+      "address": "77 Canal Road, Riverton, OR",
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://brightwater-plumbing.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Brightwater Plumbing | Riverton plumbers",
+          "text": "Brightwater Plumbing provides residential plumbing repairs, water heater installation and drain cleaning across Riverton. Licensed and insured. Call (503) 555-0118 for emergencies.",
+          "links": [
+            { "text": "Get a free quote", "href": "/get-a-quote" },
+            { "text": "Water heaters", "href": "/services/water-heaters" },
+            { "text": "Reviews", "href": "/reviews" },
+            { "text": "Contact us", "href": "/contact" }
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://brightwater-plumbing.example/services/water-heaters",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Water heaters | Brightwater Plumbing",
+          "text": "We repair and replace tank and tankless water heaters. Most installations are completed within one day, and we remove the old unit.",
+          "links": [{ "text": "Get a free quote", "href": "/get-a-quote" }]
+        }
+      ]
+    },
+    {
+      "url": "https://brightwater-plumbing.example/reviews",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Reviews | Brightwater Plumbing",
+          "text": "Customer reviews: 'Arrived on time and fixed our leak quickly.' 'Clear pricing and tidy work.'",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://brightwater-plumbing.example/contact",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Contact | Brightwater Plumbing",
+          "text": "Brightwater Plumbing, 77 Canal Road, Riverton, OR. Phone (503) 555-0118. Emergency line open 24 hours.",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://brightwater-plumbing.example/get-a-quote",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 404,
+          "title": "Page not found",
+          "text": "Sorry, the page you are looking for could not be found.",
+          "links": [{ "text": "Home", "href": "/" }]
+        }
+      ]
+    }
+  ],
+  "pagespeed": [
+    {
+      "url": "https://brightwater-plumbing.example/",
+      "strategy": "mobile",
+      "attempts": [
+        {
+          "outcome": "success",
+          "data": { "strategy": "mobile", "lab": { "lcpMs": 3400, "cls": 0.08, "tbtMs": 310 }, "field": null }
+        }
+      ]
+    }
+  ],
+  "operatorObservations": [
+    {
+      "key": "quote-link-404",
+      "url": "https://brightwater-plumbing.example/get-a-quote",
+      "statement": "Opened the 'Get a free quote' link from the homepage on a mobile phone and received a 'Page not found' (404) page.",
+      "method": "Manual check in a mobile browser (synthetic fixture observation).",
+      "device": "mobile phone",
+      "observedAt": "2026-12-05T16:10:00Z"
+    }
+  ],
+  "expected": {
+    "stateAfterRun": "needs_review",
+    "disposition": "opportunities_proposed",
+    "opportunityCount": 1,
+    "notes": "One repair_verified_defect opportunity citing provider target status 404 and the operator observation; PageSpeed field data unavailable, not a deficiency."
+  }
+}

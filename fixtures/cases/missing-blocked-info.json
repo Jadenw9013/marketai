@@ -1,0 +1,104 @@
+{
+  "id": "missing-blocked-info",
+  "synthetic": true,
+  "category": "adversarial",
+  "title": "SYNTHETIC: missing, blocked, and policy-disabled information",
+  "description": "A fictional auto-glass business where the contact page returns a CAPTCHA, the estimate page is blocked by bot protection, the service page times out twice, PageSpeed is rate-limited once and has no field data, and third-party reviews are requested but the source policy is disabled. Every gap must stay unknown; no deficiency or intervention may be inferred.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Northgate Auto Glass",
+    "website": "https://northgate-autoglass.example/",
+    "location": "Fairview, WA",
+    "journey": "request_quote",
+    "objective": "Check whether drivers can request a windshield estimate online.",
+    "knownIdentifiers": { "phone": "(360) 555-0163" },
+    "optionalChecks": ["third_party_reviews"],
+    "pages": [
+      { "key": "home", "url": "https://northgate-autoglass.example/", "role": "home" },
+      { "key": "windshields", "url": "https://northgate-autoglass.example/services/windshield-replacement", "role": "service" },
+      { "key": "contact", "url": "https://northgate-autoglass.example/contact", "role": "contact" },
+      { "key": "estimate", "url": "https://northgate-autoglass.example/estimate", "role": "conversion" }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "northgate-auto-glass",
+      "name": "Northgate Auto Glass",
+      "domain": "northgate-autoglass.example",
+      "location": "Fairview, WA",
+      "phone": "(360) 555-0163",
+      "address": null,
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://northgate-autoglass.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Northgate Auto Glass",
+          "text": "Northgate Auto Glass repairs and replaces windshields for cars, trucks and fleet vehicles in Fairview. Mobile service available.",
+          "links": [
+            { "text": "Request an estimate", "href": "/estimate" },
+            { "text": "Windshield replacement", "href": "/services/windshield-replacement" },
+            { "text": "Contact", "href": "/contact" }
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://northgate-autoglass.example/services/windshield-replacement",
+      "attempts": [
+        { "outcome": "provider_error", "code": "timeout", "transient": true },
+        { "outcome": "provider_error", "code": "timeout", "transient": true }
+      ]
+    },
+    {
+      "url": "https://northgate-autoglass.example/contact",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 403,
+          "blockType": "captcha",
+          "title": "Verify you are human",
+          "text": "Please complete the security check to continue.",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://northgate-autoglass.example/estimate",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 403,
+          "blockType": "bot_protection",
+          "title": "Access denied",
+          "text": "Access denied.",
+          "links": []
+        }
+      ]
+    }
+  ],
+  "pagespeed": [
+    {
+      "url": "https://northgate-autoglass.example/",
+      "strategy": "mobile",
+      "attempts": [
+        { "outcome": "provider_error", "code": "rate_limited", "transient": true },
+        {
+          "outcome": "success",
+          "data": { "strategy": "mobile", "lab": { "lcpMs": 2900, "cls": 0.11, "tbtMs": 250 }, "field": null }
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "stateAfterRun": "needs_review",
+    "disposition": "insufficient_evidence",
+    "opportunityCount": 0,
+    "notes": "Contact/estimate blocked_by_target, service unavailable after 2 attempts, reviews blocked_by_policy, field data unavailable; no deficiency claims."
+  }
+}

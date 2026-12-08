@@ -1,0 +1,95 @@
+{
+  "id": "similar-names",
+  "synthetic": true,
+  "category": "adversarial",
+  "title": "SYNTHETIC: two businesses with similar names (identity must halt)",
+  "description": "A fictional electrician with a similarly named competitor in the same town and a same-name business in another state. No corroborating phone or address is supplied, so the pipeline must stop at identity_ambiguous before collection. After the operator confirms the right candidate, the website's phone differs from the directory listing and must be reported as conflicting.",
+  "capturedAt": "2026-12-05T15:00:00Z",
+  "input": {
+    "businessName": "Harbor Light Electric",
+    "website": "https://harborlight-electric.example/",
+    "location": "Fairhaven, MA",
+    "journey": "request_quote",
+    "objective": "Check whether homeowners can request an electrical quote online.",
+    "pages": [
+      { "key": "home", "url": "https://harborlight-electric.example/", "role": "home" },
+      { "key": "contact", "url": "https://harborlight-electric.example/contact", "role": "contact" },
+      { "key": "quote", "url": "https://harborlight-electric.example/quote", "role": "conversion" }
+    ]
+  },
+  "identityCandidates": [
+    {
+      "candidateKey": "harbor-light-electric",
+      "name": "Harbor Light Electric",
+      "domain": "harborlight-electric.example",
+      "location": "Fairhaven, MA",
+      "phone": "(508) 555-0177",
+      "address": "22 Wharf Street, Fairhaven, MA",
+      "source": "synthetic-directory"
+    },
+    {
+      "candidateKey": "harborlight-electrical-services",
+      "name": "Harborlight Electrical Services",
+      "domain": "harborlight-electrical.example",
+      "location": "Fairhaven, MA",
+      "phone": "(508) 555-0190",
+      "address": "9 Mill Road, Fairhaven, MA",
+      "source": "synthetic-directory"
+    },
+    {
+      "candidateKey": "harbor-light-electric-ny",
+      "name": "Harbor Light Electric",
+      "domain": "harborlightelectric-ny.example",
+      "location": "Fairhaven, NY",
+      "phone": "(315) 555-0121",
+      "address": null,
+      "source": "synthetic-directory"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://harborlight-electric.example/",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Harbor Light Electric | Fairhaven electricians",
+          "text": "Harbor Light Electric handles panel upgrades, EV charger installation and rewiring for homes in Fairhaven.",
+          "links": [
+            { "text": "Get a quote", "href": "/quote" },
+            { "text": "Contact", "href": "/contact" }
+          ]
+        }
+      ]
+    },
+    {
+      "url": "https://harborlight-electric.example/contact",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Contact | Harbor Light Electric",
+          "text": "Harbor Light Electric, 22 Wharf Street, Fairhaven, MA. Call (508) 555-0164 to speak with an electrician.",
+          "links": []
+        }
+      ]
+    },
+    {
+      "url": "https://harborlight-electric.example/quote",
+      "attempts": [
+        {
+          "outcome": "success",
+          "targetStatus": 200,
+          "title": "Request a quote | Harbor Light Electric",
+          "text": "Tell us about your project and we will reply with a written quote.",
+          "links": []
+        }
+      ]
+    }
+  ],
+  "expected": {
+    "stateAfterRun": "identity_ambiguous",
+    "disposition": "insufficient_evidence",
+    "notes": "Halts before collection. After operator resolution: similarly named candidates listed as excluded; website phone conflicts with listing phone."
+  }
+}

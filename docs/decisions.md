@@ -1,0 +1,26 @@
+# Decisions (M1)
+
+Local implementation decisions made without blocking on input. Each can be
+revisited; most are reversible. Newest last.
+
+| # | Decision | Why | Revisit when |
+| --- | --- | --- | --- |
+| D1 | **Model stub with two modes**: deterministic heuristic rules (`stub-heuristic-v1`) and fixture-scripted misbehaving output (`stub-scripted-v1`). Every report carries a STUB banner. | M1 must run with no API keys. Scripted outputs simulate fabricated references, injection, markup, and misattribution so the validators can be tested. | M2 adds a real model client behind the same `ModelClient` interface. The stub proves the controls, **not** analytic quality. |
+| D2 | Synthetic fixtures live in `fixtures/cases/`, not `evals/`. | The CLI and tests load them; `evals/` is reserved for the M0/M3 dev/holdout/adversarial split of real cases. | M3 evaluation design. |
+| D3 | `better-sqlite3` (pinned) instead of `node:sqlite`. | `node:sqlite` is still experimental on Node 22. better-sqlite3 is synchronous, transactional, and supports triggers for immutability. | Node LTS ships stable `node:sqlite`. |
+| D4 | **Approved JSON is the canonical record** (content + review decisions + approval). Approved HTML is the client view: rejected findings and the internal review record are omitted. | Auditability and client readability conflict, so each format serves one of them. | M4 review UI. |
+| D5 | Evidence excerpts flagged `instruction_like_text` are **withheld from approved HTML** and shown labeled in drafts. The JSON keeps them. | Escaping makes them inert, but forwarding an attacker's message (e.g. an email address) to a client is still undesirable. | If reviewers need the text in client reports. |
+| D6 | Live adapters (Firecrawl, PageSpeed Insights, Anthropic) exist as interface implementations that **throw**. They contain no HTTP code; `createLiveAdapters()` throws `LIVE_MODE_DISABLED`. | The constraint is "behind interfaces and disabled". Shipping dormant HTTP code would invite accidental enablement. | M2, after source-policy review, credentials, and price caps. |
+| D7 | Unknown sources are disabled by default. A live source also needs `reviewDate`, `termsUrl`, a reviewed retention rule, and a price, **even if `enabled` is flipped**. | Plan R10: a config typo must not enable paid or unreviewed collection. | M2 source review. |
+| D8 | Requested optional checks whose source is disabled (e.g. third-party reviews) produce a `blocked_by_policy` evidence record. | Keeps the gap visible as "unknown (policy)" instead of silently missing. | — |
+| D9 | An exact quote that reproduces injection text is rejected (`INSTRUCTION_ECHO`). | Exactness does not make attacker text a finding. | — |
+| D10 | Rejecting an observation does **not** silently cascade. Dependent opportunities become approval blockers (`DEPENDS_ON_REJECTED_OBSERVATION`) until the reviewer rejects them. | Every decision stays explicit and audited. | Reviewer feedback in M3/M4. |
+| D11 | The critic's single revision may revise, downgrade, or drop findings. It may **not** add findings or escalate an intervention (`REVISION_ADDED_FINDING`, `REVISION_ESCALATED`). | New findings in a revision would skip critique. | — |
+| D12 | Approval names a version and a hash prefix of at least 12 hex characters. Validity is recomputed at export: content hash, evidence-set hash, manifest, expiry, pending findings, validators, identity, and system-fallback outcome. | Approval binds to exactly what was reviewed, and tampering is detectable. | — |
+| D13 | Evidence expires 30 days after collection (replay time for fixtures). An expired approved report becomes `stale` at export. | Plan freshness requirement. Fixture replays should not expire because the fixture's `capturedAt` is old. | Per-source TTLs in M2. |
+| D14 | Identity location matching requires **every** location token to match ("Fairhaven, MA" ≠ "Fairhaven, NY"). | A first-token city match confused same-name towns in different states. | Real address normalization in M2. |
+| D15 | A per-run random canary sits in the model instructions. It is redacted from stored model responses, rejection text, reports, and console output. Fixture `forbiddenOutputStrings` are redacted the same way. | Detects and contains instruction leakage. | — |
+| D16 | No Playwright/browser test in M1. HTML safety is checked structurally with `parse5` (forbidden elements, `on*` attributes, link schemes, CSP and style hash). | Avoids a browser download for M1. A parse tree is what a browser would build. | M4 UI work, or if visual regressions matter. |
+| D17 | Scripts run TypeScript directly via `tsx`; there is no build step. | Simplest local workflow; `tsc --noEmit` still typechecks. | Packaging/deployment (not in scope). |
+| D18 | `gi.cmd` / `gi` wrapper scripts at the repo root. | Windows PowerShell's `npm.ps1` shim drops npm's `--` separator, so `npm run gi -- assess --all` loses `--all`. `npm.cmd run gi -- …` also works. | — |
+| D19 | Business-specific spec files (`specs/marketing/*.md`) are **0.1-draft descriptions of the rules the code enforces**, not reviewed marketing methods. | Reports cite spec versions; the methods themselves need the M0 real examples. | After M0. |
