@@ -16,7 +16,8 @@
     "gi": "tsx src/cli/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run test"
+    "check": "npm run typecheck && npm run test",
+    "eval:fixed": "tsx scripts/eval-fixed-evidence.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.19.0",

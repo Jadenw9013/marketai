@@ -37,14 +37,17 @@ export function runtimeModelClient(params: {
   canary: string;
   spend: SpendGuard;
   control: RunControl;
+  /** Serve recorded calls of an interrupted run (default). Evaluations turn this off to get fresh answers. */
+  replay?: boolean;
 }): ModelClient {
   const { deps, assessmentId, client, canary, spend, control } = params;
+  const replay = params.replay ?? true;
   return {
     id: client.id,
     kind: client.kind,
     async complete(request, ctx): Promise<ModelResponse> {
       const hash = requestHashOf(request);
-      const recorded = await deps.store.findModelCall(assessmentId, hash);
+      const recorded = replay ? await deps.store.findModelCall(assessmentId, hash) : null;
       if (recorded) {
         return {
           text: recorded.response_text.split(MARKER_REDACTION).join(canary),

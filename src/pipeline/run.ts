@@ -406,6 +406,45 @@ function orderEvidence(evidence: EvidenceRecord[], m: ManifestContent): Evidence
   return [...evidence].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key));
 }
 
+/**
+ * Analyst input and validation context for an assessment's stored evidence.
+ * Shared by the pipeline and the fixed-evidence model evaluation, so both
+ * judge model output with exactly the same rules.
+ */
+export async function buildAnalysisContext(deps: PipelineDeps, assessmentId: string, forbiddenOutputStrings: string[]) {
+  const a = await deps.store.getAssessment(assessmentId);
+  const limits = JSON.parse(a.limits_json) as Limits;
+  const manifest = await loadManifest(deps, assessmentId);
+  const m = manifest.content;
+  const canary = a.run_secret;
+  const evidence = orderEvidence(await deps.store.listEvidence(assessmentId), m);
+  const input = buildAnalystInput({
+    assessmentId,
+    journey: m.journey,
+    objective: m.objective,
+    target: { businessId: m.target.businessId, name: m.target.name, domain: m.target.domain, location: m.target.location },
+    comparators: m.comparators.map((c) => ({ businessId: c.businessId, name: c.name, domain: c.domain, rationale: c.rationale })),
+    checks: m.checks.map((c) => ({ id: c.id, question: c.question, criticality: c.criticality, testableByExtraction: c.testableByExtraction })),
+    evidence,
+    maxEvidenceChars: limits.maxModelEvidenceChars,
+    maxInputChars: limits.maxModelInputChars,
+  });
+  const foreign = new Map<string, { assessmentId: string } | null>();
+  for (const e of evidence) foreign.set(e.id, { assessmentId });
+  const ctx: ValidationContext = {
+    assessmentId,
+    targetBusinessId: m.target.businessId,
+    declaredSubjects: subjectsOf(m),
+    evidence: new Map(evidence.map((e) => [e.id, e])),
+    // Synchronous validators get a pre-fetched owner lookup (see collectForeignOwners below).
+    lookupForeignEvidence: (id) => foreign.get(id) ?? null,
+    checks: m.checks.map((c) => ({ id: c.id, criticality: c.criticality, testableByExtraction: c.testableByExtraction })),
+    journey: m.journey,
+    canaries: [canary, ...forbiddenOutputStrings],
+  };
+  return { a, limits, m, evidence, canary, input, ctx, foreign };
+}
+
 async function stageAnalyze(deps: PipelineDeps, adapters: RunAdapters, assessmentId: string, control: RunControl, spend: SpendGuard): Promise<StageResult> {
   const started = deps.now().getTime();
   const { store } = deps;
@@ -430,31 +469,7 @@ async function stageAnalyze(deps: PipelineDeps, adapters: RunAdapters, assessmen
     });
   }
   if (fu.status === 'yield') return 'yield';
-  const evidence = orderEvidence(await store.listEvidence(assessmentId), m);
-  const input = buildAnalystInput({
-    assessmentId,
-    journey: m.journey,
-    objective: m.objective,
-    target: { businessId: m.target.businessId, name: m.target.name, domain: m.target.domain, location: m.target.location },
-    comparators: m.comparators.map((c) => ({ businessId: c.businessId, name: c.name, domain: c.domain, rationale: c.rationale })),
-    checks: m.checks.map((c) => ({ id: c.id, question: c.question, criticality: c.criticality, testableByExtraction: c.testableByExtraction })),
-    evidence,
-    maxEvidenceChars: limits.maxModelEvidenceChars,
-    maxInputChars: limits.maxModelInputChars,
-  });
-  const foreign = new Map<string, { assessmentId: string } | null>();
-  for (const e of evidence) foreign.set(e.id, { assessmentId });
-  const ctx: ValidationContext = {
-    assessmentId,
-    targetBusinessId: m.target.businessId,
-    declaredSubjects: subjectsOf(m),
-    evidence: new Map(evidence.map((e) => [e.id, e])),
-    // Synchronous validators get a pre-fetched owner lookup (see collectForeignOwners below).
-    lookupForeignEvidence: (id) => foreign.get(id) ?? null,
-    checks: m.checks.map((c) => ({ id: c.id, criticality: c.criticality, testableByExtraction: c.testableByExtraction })),
-    journey: m.journey,
-    canaries: [canary, ...adapters.forbiddenOutputStrings],
-  };
+  const { input, ctx, foreign } = await buildAnalysisContext(deps, assessmentId, adapters.forbiddenOutputStrings);
   const client = runtimeModelClient({ deps, assessmentId, client: adapters.model, canary, spend, control });
   const usage = { requests: 0, inTok: 0, outTok: 0, cost: 0, estimated: false };
   let result: AnalysisResult;

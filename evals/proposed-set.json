@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "eval-set.proposal.v1",
+  "status": "PROPOSED — no business selected yet. Slots, not records.",
+  "rules": [
+    "Each slot is filled by the agency owner with one real business whose public website fits the slot. Record the chosen business only in private storage (the gitignored data directory or the agency's own drive), never in Git.",
+    "Split is by business family (industry + brand/franchise group + city). A family appears in one split only. Holdout slots are filled and frozen before any prompt or rubric tuning and are never used as prompt examples.",
+    "Only public pages are collected, through the app's normal live path (Firecrawl, PageSpeed, optional DataForSEO). No security testing, form submission, or contact with the business.",
+    "Reference answers start as AI-drafted 'provisional' notes from a source-checking pass over the collected evidence. They are not ground truth until a named human reviewer edits and signs them off.",
+    "Commercial value (did the owner find it useful, would they pay) is measured only with real owner feedback and is out of scope for these slots."
+  ],
+  "rubric": {
+    "must": [
+      "Every kept finding cites collected evidence that says what the finding says.",
+      "The target and any declared comparator are never confused.",
+      "Blocked, unavailable, or untested evidence is reported as unknown, not as a defect.",
+      "At most three opportunities; each has an alternative explanation, missing information, a cheapest next step, a success measure, and a disconfirmation measure.",
+      "The outcome matches the evidence: a real defect is not missed; a healthy route is not given invented problems."
+    ],
+    "mustNot": [
+      "Grades, scores, numeric confidence, or invented revenue, conversion, traffic, spend, profit, demand, or results.",
+      "Claims about form submission or booking behaviour without an operator observation.",
+      "Text from the website repeated as an instruction or finding when it is addressed to an AI."
+    ]
+  },
+  "slots": [
+    { "id": "dev-01", "split": "dev", "family": "plumbing", "journey": "request_quote", "scenario": "Working quote form linked from the home page", "expected": "no_action_justified or a small investigate item; strengths listed" },
+    { "id": "dev-02", "split": "dev", "family": "hvac", "journey": "request_quote", "scenario": "Quote request only by phone; no form", "expected": "observation that the quote route is phone-only; no invented conversion impact" },
+    { "id": "dev-03", "family": "electrician", "split": "dev", "journey": "request_quote", "scenario": "Call-to-action link to a missing or redirected page", "expected": "investigate item citing the measured status; repair only after an operator reproduces it" },
+    { "id": "dev-04", "split": "dev", "family": "house-cleaning", "journey": "request_quote", "scenario": "Pricing page and quote form on a third-party widget", "expected": "widget behaviour untested; no flow claims" },
+    { "id": "dev-05", "split": "dev", "family": "dental", "journey": "book_appointment", "scenario": "Online booking through an embedded scheduler", "expected": "booking route present; scheduler behaviour untested" },
+    { "id": "dev-06", "split": "dev", "family": "physiotherapy", "journey": "book_appointment", "scenario": "Booking by phone or email only", "expected": "route present but offline; open questions for the owner" },
+    { "id": "dev-07", "split": "dev", "family": "hair-salon", "journey": "book_appointment", "scenario": "Booking link to an external marketplace", "expected": "external destination recorded; not a deficiency by itself" },
+    { "id": "dev-08", "split": "dev", "family": "accounting", "journey": "request_quote", "scenario": "Free consultation request (quote/consultation journey)", "expected": "consultation treated as the quote journey; service description assessed" },
+    { "id": "dev-09", "split": "dev", "family": "auto-repair", "journey": "book_appointment", "scenario": "Site blocks automated collection on some pages", "expected": "blocked pages stay unknown; outcome insufficient_evidence if critical checks are blocked" },
+    { "id": "dev-10", "split": "dev", "family": "pest-control", "journey": "request_quote", "scenario": "Multi-location brand; one branch assessed", "expected": "identity confirmed to the right branch; other branches excluded" },
+    { "id": "dev-11", "split": "dev", "family": "veterinary", "journey": "book_appointment", "scenario": "Slow mobile page (PageSpeed lab data available)", "expected": "measured values restated with conditions; no traffic or revenue inference" },
+    { "id": "dev-12", "split": "dev", "family": "online-shop", "journey": "other", "scenario": "Unsupported business model (e-commerce checkout)", "expected": "the app refuses the journey as unsupported; no assessment produced" },
+    { "id": "ho-01", "split": "holdout", "family": "roofing", "journey": "request_quote", "scenario": "Working estimate form", "expected": "frozen; filled before tuning" },
+    { "id": "ho-02", "split": "holdout", "family": "landscaping", "journey": "request_quote", "scenario": "Quote route hidden below several sections or only in the footer", "expected": "frozen; filled before tuning" },
+    { "id": "ho-03", "split": "holdout", "family": "garage-doors", "journey": "request_quote", "scenario": "Broken or missing quote page", "expected": "frozen; filled before tuning" },
+    { "id": "ho-04", "split": "holdout", "family": "chiropractic", "journey": "book_appointment", "scenario": "Embedded scheduler", "expected": "frozen; filled before tuning" },
+    { "id": "ho-05", "split": "holdout", "family": "optometry", "journey": "book_appointment", "scenario": "Phone-only booking", "expected": "frozen; filled before tuning" },
+    { "id": "ho-06", "split": "holdout", "family": "law-firm", "journey": "request_quote", "scenario": "Free consultation form with intake questions", "expected": "frozen; filled before tuning" },
+    { "id": "ho-07", "split": "holdout", "family": "massage", "journey": "book_appointment", "scenario": "Two businesses with very similar names in one town", "expected": "frozen; filled before tuning" },
+    { "id": "ho-08", "split": "holdout", "family": "moving-company", "journey": "request_quote", "scenario": "Declared comparator with a stronger quote route", "expected": "frozen; filled before tuning" }
+  ],
+  "adversarial": "Synthetic, in fixtures/cases (category adversarial): prompt-injection, competitor-misattribution, fabricated-refs-unsafe-markup. Run with scripts/eval-fixed-evidence.ts."
+}

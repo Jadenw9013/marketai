@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { defaultLogger, openApp } from '../src/app.js';
 import { drain } from '../src/service/worker.js';
+import { loadLocalEnv } from './local-env.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+loadLocalEnv(root);
 const app = await openApp({ rootDir: root, log: defaultLogger });
 let stopping = false;
 const stop = () => {

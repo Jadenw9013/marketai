@@ -1,3 +1,4 @@
 # evals/dev
 
-Placeholder. See ../README.md. Do not add real business records to Git.
+Dev slots are listed in ../proposed-set.json (split "dev"). Record the real
+businesses chosen for them privately, never in Git. See ../README.md.
