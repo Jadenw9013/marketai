@@ -9,6 +9,7 @@ import { GiError } from '../../src/domain/errors.js';
  */
 
 const KEY = Symbol.for('growth-intelligence.app');
+const LOGGED = Symbol.for('growth-intelligence.config-problems-logged');
 type Holder = { [KEY]?: Promise<App> };
 
 export function getApp(): Promise<App> {
@@ -17,7 +18,12 @@ export function getApp(): Promise<App> {
     const config = loadConfig();
     const problems = configProblems(config);
     if (problems.length && config.production) {
-      // Configuration names only; never values.
+      // Configuration names only; never values. Logged once per process for the operator.
+      const flagged = globalThis as { [LOGGED]?: boolean };
+      if (!flagged[LOGGED]) {
+        flagged[LOGGED] = true;
+        defaultLogger('config.invalid', { problems });
+      }
       return Promise.reject(new GiError('CONFIG_INVALID', problems.join(' ')));
     }
     g[KEY] = openApp({ config, log: defaultLogger, skipMigrations: config.production }).catch((err) => {

@@ -1,22 +1,27 @@
 # Growth Intelligence — project instructions
 
-Internal prototype that turns one business's public evidence into a human-reviewed
+Internal agency tool that turns one business's public evidence into a human-reviewed
 assessment. Spec: `growth-intelligence-implementation-plan.md` (read the relevant
-section, not the whole file, when you need detail). Current milestone: **M1 — local
-fixture-to-report pipeline**. Checklist: `docs/implementation-checklist.md`.
+section, not the whole file, when you need detail). Current phase: **production
+release** (Next.js app, Postgres, Supabase Auth, durable worker, live providers).
+Checklist: `docs/implementation-checklist.md`. Runbook: `docs/runbook.md`.
 Verification record: `docs/verification-record.md`. Decisions: `docs/decisions.md`.
 
 ## Commands
-CLI: `.\gi <cmd>` (PowerShell/cmd) or `./gi <cmd>` (bash). In PowerShell,
-`npm run gi -- …` drops the `--`, so use the wrapper. Runbook: `docs/runbook.md`.
+- `npm run dev` — web app on http://localhost:3000 (embedded DB + local accounts without `.env.local`)
+- `npm run build` · `npm run worker` · `npm run migrate` · `npm run eval:fixed -- --dry-run`
+
+CLI (synthetic fixtures only): `.\gi <cmd>` (PowerShell/cmd) or `./gi <cmd>` (bash). In PowerShell,
+`npm run gi -- …` drops the `--`, so use the wrapper. CLI reference: `docs/cli-reference.md`.
 - `.\gi fixtures` — list synthetic fixture cases
 - `.\gi assess --fixture <case>` / `--all` — run the pipeline and write drafts
 - `.\gi help` — every command (review, approve, export, verify, identity, resume, cancel)
 - `npm test` — Vitest suite · `npm run typecheck` — tsc · `npm run check` — both
 - `npx tsx scripts/make-review-samples.ts` — regenerate synthetic `review-samples/`
 
-Runtime data (SQLite + reports) goes to `./data` (override with `GI_DATA_DIR`). It is
-gitignored and private. Artifacts split by audience: `internal/` (drafts, approved
+Data lives in Postgres (`DATABASE_URL`) or, locally, embedded PGlite under `./data`
+(override with `GI_DATA_DIR`; gitignored and private). Report files are stored in the
+database (`gi.artifacts`). Artifacts split by audience: `internal/` (drafts, approved
 assessment record) vs `client/` (client report HTML+JSON from one allowlisted
 selection, plus `CURRENT.json`). Never put raw evidence excerpts in client output.
 
@@ -31,9 +36,13 @@ selection, plus `CURRENT.json`). Never put raw evidence excerpts in client outpu
 - 0–3 opportunities; "no action justified" and "insufficient evidence" are valid outcomes.
 - Reports render escaped structured data only; no raw HTML, remote assets, or scripts.
 - Approval binds to a report version + content hash; any change invalidates it.
-- Live adapters exist behind interfaces and are disabled. Do not enable live mode,
-  add credentials, purchase services, send messages, or deploy.
-- Artifact paths derive only from app-issued IDs inside the configured data root.
+- Live providers run only when their keys are configured outside Git and a workspace
+  owner enables live research with per-run and monthly limits. Do not add credentials
+  to Git, raise budgets, purchase services, send messages, or deploy without the
+  owner's explicit approval.
+- Authorization comes from the session and membership rows, never from request
+  parameters or model output. Other workspaces' assessments read as not found.
+- Artifact paths derive only from app-issued IDs (`<assessmentId>/internal|client/<file>`).
 
 ## Layout
 `src/domain` schemas/states · `src/adapters` fixture + disabled live + model stub ·

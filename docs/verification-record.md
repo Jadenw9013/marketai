@@ -1,4 +1,113 @@
-# Verification record — M1 (with closeout pass)
+# Verification record
+
+Only checks that actually ran are listed as passed. The production-release
+section is current; the M1 section below it is kept as history (it describes
+the earlier SQLite/CLI build).
+
+## Production release (2026-12-09 to 2026-12-10)
+
+### Environment
+Windows 11 Home 10.0.26300, Node 22.16.0, npm 11.6.2, Next.js 16.5.1 (Turbopack),
+React 19.3.1, TypeScript 7.0.2, Vitest 5.1.2, Zod 4.6.7, PGlite (tests and local
+runs). Browser checks: Google Chrome with the Claude in Chrome extension against
+`next dev`. Not tested: a hosted Postgres server, Supabase Auth, Vercel or any
+host, Linux/macOS, other browsers, real mobile devices.
+
+### Automated checks
+| Check | Result |
+| --- | --- |
+| `tsc --noEmit -p tsconfig.node.json` (src, tests, scripts) | pass |
+| `tsc --noEmit -p tsconfig.web.json` (app, web, proxy) | pass |
+| Vitest, 12 files | **154 pass, 1 skipped** (the Postgres cross-connection lock test runs only with `GI_TEST_DATABASE_URL`; no Postgres server was available, so it did not run) |
+| `next build` | pass; 15 routes; no warnings |
+| `npm audit` | 0 vulnerabilities (2026-12-10); no upgrades applied |
+
+New test files and areas in this phase:
+- `tests/service.test.ts` (17): every assessment operation from another workspace is
+  NOT_FOUND; forged preferred workspace ignored; roles; allowlist; signed sessions and
+  scrypt passwords; worker run, yield/resume without repeating recorded work, cancel,
+  lease takeover, re-run; review → approve → export → edit invalidates; live mode with
+  the real Firecrawl/PageSpeed adapter classes over a fake network and a live-kind
+  model double: live disabled and missing credentials refused, scope proposed before
+  any scrape, cross-domain page refused, only fixed provider origins contacted, the
+  Firecrawl key sent only to Firecrawl, ledger settled, a tiny budget makes no model
+  call; **follow-up research** limited to same-site query-free links from collected
+  pages, with invented ids, unknown checks, duplicates and over-limit requests refused
+  and audited.
+- `tests/live-adapters.test.ts` (21): provider origin and redirect refusal, byte cap,
+  timeout, cancellation, malformed responses, status classification, Firecrawl target
+  status vs provider success, no key in errors, PageSpeed, DataForSEO, Anthropic error
+  mapping, spend guard caps / duplicates / retry keys / stale reservations / disabled,
+  log redaction.
+- `tests/config.test.ts` (3): production refuses an embedded database, local accounts,
+  a missing allowlist, a short worker secret, and a missing or non-https app URL; the
+  configuration description never contains values.
+
+### Browser walkthrough (desktop, local dev server, synthetic demo data)
+Ran: create local account → sign in → empty state with the missing-credentials notice
+→ new demo assessment (Brightwater Plumbing, broken quote link) → background worker
+reached **Ready for review** → Evidence (7 of 8 collected; the 404 shown as a target
+error) → Findings with citation margin → edited O2 (version 2) → rejected O6 with a
+reason (v3) → accepted all pending (v4) → approved v4 → exported → client report opened
+(no scripts; rejected finding absent; "synthetic" banner) → rejected O5 after export
+(v5) → Reports showed the v4 export as superseded/invalid with reasons → **Check a
+report file** on the v4 HTML said "approved export, but not current" → approved and
+exported v5 → current.
+Also ran: second account opening the first account's assessment pages and files → 404
+on every one, no content leaked; ambiguous identity (Harbor Light Electric) → candidate
+chosen → research continued; strong business → "No intervention justified", 0
+opportunities; prompt-injection case → planted text absent from findings, shown only as
+inert text in Evidence, no executable elements or inline handlers in the page; cancel
+→ review and approval locked; Settings (limits, members, presence-only configuration,
+activity); no console errors.
+Mobile: the window could not be resized below its minimum, so the small-screen CSS
+rules were forced on in a desktop window at 390 px content width: nothing overflowed;
+findings stack above their evidence. Print: print rules forced on: navigation, tabs and
+forms hidden; findings keep citations; the demo band prints as a border. Neither is a
+real device or a print-to-PDF check.
+
+### Endpoint and server checks (curl against local servers)
+- `GET /api/health` → 200 `{"ok":true,"db":"ok","migration":1}`; with the bearer token
+  adds presence-only configuration, live readiness, job counts.
+- `POST /api/worker/tick`: no token → 401; wrong token → 401; `GET` → 405; correct
+  token → 200 with jobs run and maintenance counts; `?mode=async` → 202. The worker
+  secret did not appear in the server log.
+- `next start` with `NODE_ENV=production` and no configuration: `/api/health` → 503;
+  the login page explains that required settings are missing; the server log names the
+  missing settings once (names only).
+
+### Fixed-evidence eval harness
+`scripts/eval-fixed-evidence.ts --dry-run` (stub model, no network): all 7 synthetic
+cases ran; disposition matched the expectation for the three cases that define one.
+The first dry run showed the harness replaying the stub's recorded calls (identical
+request hashes); a replay opt-out was added and the second dry run produced fresh
+answers. **Not run against the live model** (no API key configured).
+
+### Defects found in this phase and fixed
+1. Result messages lost when the return path had a `#anchor` (query placed after the hash).
+2. Assessment header (state, counts) stale after actions (rendered in a layout).
+3. Report files returned "sign in" in development (session secret differed between bundles).
+4. Another workspace's assessment pages returned 500 instead of 404.
+5. Reviewer email addresses appeared in client reports (now display names).
+6. Raw state names in "not current" reasons ("needs_review").
+7. Tab strip showed a stray scroll arrow; tabs now wrap.
+8. Eval harness replayed recorded stub calls instead of calling the model.
+9. Production allowed any Supabase account holder to create a workspace and enable paid
+   research (allowlist now required).
+10. Production configuration problems were not logged.
+
+### Not verified (as of this record)
+- **No live provider has been called** (no keys configured): Firecrawl, PageSpeed,
+  DataForSEO and Anthropic adapters are tested only against fake networks and doubles.
+  No budgeted live end-to-end run has happened, so the live path is not claimed to work.
+- Hosted deployment, Supabase Auth sign-in, pg_cron scheduling, real Postgres (including
+  the cross-connection lock test), backup and restore, rollback.
+- Model quality: no live analyst/critic output has been evaluated.
+- Commercial value: no owner or client feedback exists.
+
+---
+
+## M1 record (history)
 
 Only checks that actually ran are listed as passed. Date: 2026-12-08.
 

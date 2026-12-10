@@ -8,6 +8,7 @@ const PROD_OK = {
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_not_real',
   GI_WORKER_SECRET: 'w'.repeat(40),
   GI_APP_URL: 'https://growth.example',
+  GI_ALLOWED_EMAILS: '@agency.example',
 };
 
 describe('server configuration checks', () => {
@@ -21,6 +22,7 @@ describe('server configuration checks', () => {
     expect(problems.join('\n')).toMatch(/Supabase Auth/);
     expect(problems.join('\n')).toMatch(/GI_WORKER_SECRET/);
     expect(problems.join('\n')).toMatch(/GI_APP_URL/);
+    expect(problems.join('\n')).toMatch(/GI_ALLOWED_EMAILS/);
     expect(configProblems(loadConfig({ ...PROD_OK, GI_APP_URL: undefined })).join('\n')).toMatch(/GI_APP_URL/);
   });
 
