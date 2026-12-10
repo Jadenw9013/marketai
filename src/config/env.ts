@@ -119,6 +119,7 @@ export function configProblems(c: ServerConfig): string[] {
     if (!c.databaseUrl) p.push('DATABASE_URL is required in production.');
     if (c.authMode !== 'supabase' || !c.supabase) p.push('Production requires Supabase Auth (NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY); local accounts are for development only.');
     if (!c.workerSecret || c.workerSecret.length < 32) p.push('GI_WORKER_SECRET must be set (32+ characters) in production.');
+    if (!c.appUrl || !/^https:\/\/[^/]+$/.test(c.appUrl.replace(/\/$/, ''))) p.push('GI_APP_URL must be the https origin of the deployment (used for sign-in links).');
   }
   if (c.authMode === 'supabase' && !c.supabase) p.push('GI_AUTH_MODE=supabase needs NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.');
   if (c.sessionSecret && c.sessionSecret.length < 32) p.push('GI_SESSION_SECRET must be at least 32 characters.');

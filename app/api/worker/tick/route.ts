@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { after } from 'next/server';
 import { drain } from '../../../../src/service/worker.js';
 import { getApp } from '../../../../web/server/app';
 
@@ -16,10 +17,18 @@ function authorized(req: Request, secret: string | null): boolean {
 /**
  * Scheduled worker tick (Supabase pg_cron + pg_net, or any scheduler). Runs
  * due jobs within the tick budget and returns a summary without secrets.
+ * With `?mode=async` it answers 202 at once and runs the tick after the
+ * response, for schedulers that do not wait (pg_net times out in seconds).
  */
 export async function POST(req: Request) {
   const app = await getApp();
   if (!authorized(req, app.config.workerSecret)) return Response.json({ ok: false }, { status: 401 });
+  if (new URL(req.url).searchParams.get('mode') === 'async') {
+    after(async () => {
+      await drain(app, { budgetMs: app.config.tickBudgetMs, perJobBudgetMs: app.config.tickBudgetMs });
+    });
+    return Response.json({ ok: true, accepted: true }, { status: 202, headers: { 'cache-control': 'no-store' } });
+  }
   const results = await drain(app, { budgetMs: app.config.tickBudgetMs, perJobBudgetMs: app.config.tickBudgetMs });
   return Response.json(
     {
