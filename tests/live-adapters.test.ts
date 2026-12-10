@@ -14,7 +14,7 @@ import { tempApp } from './helpers.js';
 type Call = { url: string; init: RequestInit };
 function recorder(handler: (url: URL, init: RequestInit) => Response | Promise<Response>) {
   const calls: Call[] = [];
-  const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+  const fetchImpl = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     calls.push({ url: url.href, init });
     return handler(url, init);

@@ -21,3 +21,5 @@ review-samples/
 next-env.d.ts
 *.tsbuildinfo
 .env.local
+.tsbuildinfo-node
+.tsbuildinfo-web

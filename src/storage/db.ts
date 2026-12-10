@@ -228,10 +228,10 @@ export class PgliteDb extends BaseDb {
 export const MIGRATIONS_DIR = join(process.cwd(), 'db', 'migrations');
 
 export function loadMigrations(dir = MIGRATIONS_DIR): { id: number; name: string; sql: string }[] {
-  return readdirSync(dir)
+  return readdirSync(/*turbopackIgnore: true*/ dir)
     .filter((f) => /^\d{4}_[a-z0-9_-]+\.sql$/.test(f))
     .sort()
-    .map((f) => ({ id: Number(f.slice(0, 4)), name: f.replace(/\.sql$/, ''), sql: readFileSync(join(dir, f), 'utf8') }));
+    .map((f) => ({ id: Number(f.slice(0, 4)), name: f.replace(/\.sql$/, ''), sql: readFileSync(join(/*turbopackIgnore: true*/ dir, f), 'utf8') }));
 }
 
 /**

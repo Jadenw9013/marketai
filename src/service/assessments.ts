@@ -44,7 +44,8 @@ export async function loadOwned(app: App, ctx: WorkspaceContext, assessmentId: s
   return row;
 }
 
-const reviewerName = (ctx: WorkspaceContext) => `${ctx.principal.displayName} <${ctx.principal.email}>`;
+/** Name recorded on reviews and approvals (and shown in client reports). The user id is recorded separately for audit; emails stay internal. */
+const reviewerName = (ctx: WorkspaceContext) => ctx.principal.displayName;
 
 // ------------------------------------------------------------------ create
 

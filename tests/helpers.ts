@@ -22,6 +22,7 @@ export const TEST_CONFIG: ServerConfig = {
   sessionSecret: 'test-session-secret-0123456789abcdef',
   workerSecret: 'test-worker-secret-0123456789abcdef',
   appUrl: null,
+  tickBudgetMs: 240_000,
   supabase: null,
   allowedEmails: [],
   anthropic: null,

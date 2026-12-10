@@ -253,7 +253,7 @@ function page(path: string): { html: string; markdown: string; title: string } {
 }
 
 function fakeFetch(log: { urls: string[]; auth: (string | null)[] }): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     log.urls.push(`${url.origin}${url.pathname}`);
     log.auth.push(new Headers(init?.headers).get('authorization'));

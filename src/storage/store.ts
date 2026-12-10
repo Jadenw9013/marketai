@@ -327,6 +327,15 @@ export class Store {
     return this.one('SELECT id, email, password_hash FROM gi.local_accounts WHERE email = lower($1)', [email]);
   }
 
+  async getLocalAccountById(id: string): Promise<{ id: string; email: string } | undefined> {
+    return this.one('SELECT id, email FROM gi.local_accounts WHERE id = $1', [id]);
+  }
+
+  async countLocalAccounts(): Promise<number> {
+    const r = await this.one<{ n: number }>('SELECT COUNT(*)::int AS n FROM gi.local_accounts', []);
+    return Number(r?.n ?? 0);
+  }
+
   async setLocalPassword(email: string, passwordHash: string): Promise<void> {
     await this.db.query('UPDATE gi.local_accounts SET password_hash = $2 WHERE email = lower($1)', [email, passwordHash]);
   }

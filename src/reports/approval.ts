@@ -134,7 +134,7 @@ export async function approvalStatus(deps: PipelineDeps, assessmentId: string): 
   const reasons: string[] = [];
   if (!approval) reasons.push('No approval has been recorded.');
   else {
-    if (state !== 'approved' && state !== 'exported') reasons.push(`The assessment is ${state}.`);
+    if (state !== 'approved' && state !== 'exported') reasons.push(`The assessment is ${state === 'needs_review' ? 'back in review' : state.replace(/_/g, ' ')}.`);
     if (latest) {
       if (approval.report_version !== latest.version) {
         reasons.push(`The report changed after approval (approved version ${approval.report_version}, current version ${latest.version}).`);

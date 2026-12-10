@@ -21,6 +21,7 @@ const EnvSchema = z.object({
   GI_SESSION_SECRET: optional,
   GI_WORKER_SECRET: optional,
   GI_APP_URL: optional,
+  GI_TICK_BUDGET_MS: optional,
   NEXT_PUBLIC_SUPABASE_URL: optional,
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: optional,
   NEXT_PUBLIC_SUPABASE_ANON_KEY: optional,
@@ -47,6 +48,8 @@ export interface ServerConfig {
   sessionSecret: string | null;
   workerSecret: string | null;
   appUrl: string | null;
+  /** Time a worker tick may spend before yielding (keep below the platform function limit). */
+  tickBudgetMs: number;
   supabase: { url: string; publishableKey: string } | null;
   /** Optional sign-up allowlist (comma-separated emails or @domain entries). */
   allowedEmails: string[];
@@ -71,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     sessionSecret: e.GI_SESSION_SECRET,
     workerSecret: e.GI_WORKER_SECRET,
     appUrl: e.GI_APP_URL,
+    tickBudgetMs: Math.min(Math.max(Number(e.GI_TICK_BUDGET_MS ?? 240_000) || 240_000, 10_000), 780_000),
     supabase,
     allowedEmails: (e.GI_ALLOWED_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
     anthropic: e.ANTHROPIC_API_KEY
@@ -106,4 +110,17 @@ export function liveReadiness(c: ServerConfig): { ready: boolean; missing: strin
   if (!c.anthropic) missing.push('ANTHROPIC_API_KEY');
   if (!c.firecrawl) missing.push('FIRECRAWL_API_KEY');
   return { ready: missing.length === 0, missing };
+}
+
+/** Problems that make the server unsafe to run. In production any of them stops startup. */
+export function configProblems(c: ServerConfig): string[] {
+  const p: string[] = [];
+  if (c.production) {
+    if (!c.databaseUrl) p.push('DATABASE_URL is required in production.');
+    if (c.authMode !== 'supabase' || !c.supabase) p.push('Production requires Supabase Auth (NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY); local accounts are for development only.');
+    if (!c.workerSecret || c.workerSecret.length < 32) p.push('GI_WORKER_SECRET must be set (32+ characters) in production.');
+  }
+  if (c.authMode === 'supabase' && !c.supabase) p.push('GI_AUTH_MODE=supabase needs NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.');
+  if (c.sessionSecret && c.sessionSecret.length < 32) p.push('GI_SESSION_SECRET must be at least 32 characters.');
+  return p;
 }

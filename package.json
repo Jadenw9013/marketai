@@ -2,14 +2,19 @@
   "name": "growth-intelligence",
   "version": "0.1.0",
   "private": true,
-  "description": "Internal prototype: evidence-backed, human-reviewed business assessments (Milestone 1: local fixture pipeline).",
+  "description": "Evidence-backed, human-reviewed business assessments for an agency: web app, background worker, and CLI.",
   "type": "module",
   "engines": {
     "node": ">=22.12.0 <23"
   },
   "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "worker": "tsx scripts/worker.ts",
+    "migrate": "tsx scripts/migrate.ts",
     "gi": "tsx src/cli/main.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "check": "npm run typecheck && npm run test"
   },
