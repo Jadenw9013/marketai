@@ -61,7 +61,7 @@ export default async function VerifyPage({ searchParams }: { searchParams: SP })
           )}
           {result.matches.map((m, i) => (
             <p key={i}>
-              Matches the {m.file} of version {m.version}, exported {fmtTime(m.exportedAt)}. <Link href={`/assessments/${m.assessmentId}/reports`}>Open its reports</Link>
+              Matches the {m.file} of version {m.version}, exported {fmtTime(m.exportedAt)}. <Link href={`/assessments/${m.assessmentId}`}>Open the assessment</Link>
             </p>
           ))}
           <p className="muted id">SHA-256 {result.sha256}</p>
