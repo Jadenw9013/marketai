@@ -1,228 +1,235 @@
-import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { assessFixture, openApp, PROJECT_ROOT } from '../src/app.js';
+import { assessFixture, openApp } from '../src/app.js';
 import { cancelAssessment } from '../src/pipeline/run.js';
 import { approve, currentApprovedReport, exportApproved, refreshCurrentDesignation, verifyArtifact } from '../src/reports/approval.js';
 import { applyReviewAction } from '../src/reports/review.js';
-import { ArtifactStore } from '../src/storage/artifacts.js';
-import { latest, tempApp } from './helpers.js';
+import { latest, tempApp, TEST_CONFIG } from './helpers.js';
 
 const R = 'Current Reviewer';
-let ctx: ReturnType<typeof tempApp>;
-afterEach(() => ctx?.cleanup());
+let ctx: Awaited<ReturnType<typeof tempApp>>;
+afterEach(async () => {
+  await ctx?.cleanup();
+});
 
-function code(fn: () => unknown): string | undefined {
+async function code(fn: () => unknown): Promise<string | undefined> {
   try {
-    fn();
+    await fn();
   } catch (e) {
     return (e as { code?: string }).code;
   }
   return undefined;
 }
 
-function approveLatest(id: string) {
-  const v = latest(ctx.app, id);
+async function approveLatest(id: string) {
+  const v = await latest(ctx.app, id);
   return approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
 }
 
 async function exportedV2(opts: Parameters<typeof tempApp>[0] = {}) {
-  ctx = tempApp(opts);
+  ctx = await tempApp(opts);
   const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
-  applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-  approveLatest(id);
-  const out = exportApproved(ctx.app.deps, id, R);
+  await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+  await approveLatest(id);
+  const out = await exportApproved(ctx.app.deps, id, R);
   return { id, out, currentPath: ctx.app.deps.artifacts.currentPath(id) };
 }
 
-const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
+const read = (p: string) => ctx.app.deps.artifacts.read(p);
+const readJson = async (p: string) => JSON.parse(await read(p));
+const exists = async (p: string) => (await ctx.app.deps.artifacts.get(p)) !== null;
 
 describe('current valid approved report', () => {
   it('export designates the current report; verify recognises the file and any byte-identical copy', async () => {
     const { id, out, currentPath } = await exportedV2();
     expect(out.current).toBe(currentPath);
-    const cur = readJson(currentPath);
+    const cur = await readJson(currentPath);
     expect(cur).toMatchObject({ designation: 'current_valid_approved_report', assessmentId: id, reportVersion: 2, files: { html: 'report-v2.html', json: 'report-v2.json' } });
     expect(cur.notice).toMatch(/cannot be revoked/);
-    const copy = join(ctx.dir, 'emailed-copy.html');
-    copyFileSync(out.clientHtml, copy);
-    for (const f of [out.clientHtml, out.clientJson, copy]) expect(verifyArtifact(ctx.app.deps, f).isCurrent, f).toBe(true);
+    const html = await read(out.clientHtml);
+    const emailedCopy = Buffer.from(html, 'utf8');
+    for (const bytes of [html, await read(out.clientJson), emailedCopy]) expect((await verifyArtifact(ctx.app.deps, bytes)).isCurrent).toBe(true);
     // The internal record and drafts are never "the current client report".
-    expect(verifyArtifact(ctx.app.deps, out.record)).toMatchObject({ isCurrent: false, matches: [{ file: 'internal record' }] });
+    expect(await verifyArtifact(ctx.app.deps, await read(out.record))).toMatchObject({ isCurrent: false, matches: [{ file: 'internal record' }] });
     const draft = ctx.app.deps.artifacts.reportPath(id, 'draft', 2, 'html');
-    expect(verifyArtifact(ctx.app.deps, draft)).toMatchObject({ isCurrent: false, matches: [] });
+    expect(await verifyArtifact(ctx.app.deps, await read(draft))).toMatchObject({ isCurrent: false, matches: [] });
+    // Verification can be confined to one workspace: another workspace learns nothing about this report.
+    expect((await verifyArtifact(ctx.app.deps, html, 'ws_ffffffffffffffff')).matches).toEqual([]);
   });
 
   it('any review change removes the designation; the historical files stay byte-identical and are reported as not current', async () => {
     const { id, out, currentPath } = await exportedV2();
-    const before = readFileSync(out.clientHtml);
-    applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes: { cheapestTest: 'Ask the owner which page the quote link should open.' }, reason: 'Clarify' }, R);
-    expect(existsSync(currentPath)).toBe(false);
-    expect(readFileSync(out.clientHtml).equals(before)).toBe(true);
-    const v = verifyArtifact(ctx.app.deps, out.clientHtml);
+    const before = await read(out.clientHtml);
+    await applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes: { cheapestTest: 'Ask the owner which page the quote link should open.' }, reason: 'Clarify' }, R);
+    expect(await exists(currentPath)).toBe(false);
+    expect(await read(out.clientHtml)).toBe(before);
+    const v = await verifyArtifact(ctx.app.deps, before);
     expect(v).toMatchObject({ isCurrent: false, current: null, matches: [{ version: 2, file: 'client HTML' }] });
     expect(v.reasons.join(' ')).toMatch(/changed after approval/);
 
     // The stale version cannot be exported again as current.
-    expect(code(() => exportApproved(ctx.app.deps, id, R))).toBe('APPROVAL_INVALID');
-    expect(existsSync(currentPath)).toBe(false);
+    expect(await code(() => exportApproved(ctx.app.deps, id, R))).toBe('APPROVAL_INVALID');
+    expect(await exists(currentPath)).toBe(false);
 
     // Approving and exporting the new version designates it; v2 is historical.
-    approveLatest(id);
-    const out3 = exportApproved(ctx.app.deps, id, R);
-    expect(readJson(currentPath).reportVersion).toBe(3);
-    expect(verifyArtifact(ctx.app.deps, out3.clientHtml).isCurrent).toBe(true);
-    const old = verifyArtifact(ctx.app.deps, out.clientHtml);
+    await approveLatest(id);
+    const out3 = await exportApproved(ctx.app.deps, id, R);
+    expect((await readJson(currentPath)).reportVersion).toBe(3);
+    expect((await verifyArtifact(ctx.app.deps, await read(out3.clientHtml))).isCurrent).toBe(true);
+    const old = await verifyArtifact(ctx.app.deps, before);
     expect(old.isCurrent).toBe(false);
     expect(old.reasons.join(' ')).toMatch(/version \(3\) is the current/);
-    expect(readFileSync(out.clientHtml).equals(before)).toBe(true);
+    expect(await read(out.clientHtml)).toBe(before);
   });
 
   it('a forged or stale CURRENT.json is corrected from the store, never trusted', async () => {
     const { id, currentPath } = await exportedV2();
-    applyReviewAction(ctx.app.deps, id, { type: 'reject', findingIds: ['P1'], reason: 'Re-think' }, R);
-    writeFileSync(currentPath, JSON.stringify({ designation: 'current_valid_approved_report', reportVersion: 2 }));
-    const r = refreshCurrentDesignation(ctx.app.deps, id);
+    await applyReviewAction(ctx.app.deps, id, { type: 'reject', findingIds: ['P1'], reason: 'Re-think' }, R);
+    await ctx.app.deps.artifacts.replace(currentPath, JSON.stringify({ designation: 'current_valid_approved_report', reportVersion: 2 }));
+    const r = await refreshCurrentDesignation(ctx.app.deps, id);
     expect(r).toMatchObject({ current: null, removed: true });
-    expect(existsSync(currentPath)).toBe(false);
+    expect(await exists(currentPath)).toBe(false);
   });
 
-  it('a client file modified after export is no longer current', async () => {
+  it('exported client files are immutable; one tampered with by a database superuser is no longer current', async () => {
     const { id, out, currentPath } = await exportedV2();
-    writeFileSync(out.clientHtml, readFileSync(out.clientHtml, 'utf8').replace('APPROVED REPORT', 'APPROVED REPORT (edited)'));
-    const cur = currentApprovedReport(ctx.app.deps, id);
+    await expect(ctx.app.deps.artifacts.replace(out.clientHtml, 'x')).rejects.toMatchObject({ code: 'ARTIFACT_IMMUTABLE' });
+    await expect(ctx.app.db.query("UPDATE gi.artifacts SET content = 'x' WHERE path = $1", [out.clientHtml])).rejects.toThrow(/immutable/);
+    await ctx.app.db.exec('ALTER TABLE gi.artifacts DISABLE TRIGGER artifacts_protect');
+    await ctx.app.db.query("UPDATE gi.artifacts SET content = replace(content, 'APPROVED REPORT', 'APPROVED REPORT (edited)') WHERE path = $1", [out.clientHtml]);
+    const cur = await currentApprovedReport(ctx.app.deps, id);
     expect(cur.current).toBeNull();
     expect(cur.reasons.join(' ')).toMatch(/modified after export/);
-    refreshCurrentDesignation(ctx.app.deps, id);
-    expect(existsSync(currentPath)).toBe(false);
-    expect(verifyArtifact(ctx.app.deps, out.clientHtml).matches).toEqual([]);
+    await refreshCurrentDesignation(ctx.app.deps, id);
+    expect(await exists(currentPath)).toBe(false);
+    expect((await verifyArtifact(ctx.app.deps, await read(out.clientHtml))).matches).toEqual([]);
   });
 
   it('evidence expiry removes the designation at the next check, and export then marks the assessment stale', async () => {
     let clock = new Date('2026-12-06T10:00:00Z');
     const { id, out, currentPath } = await exportedV2({ now: () => clock });
-    expect(existsSync(currentPath)).toBe(true);
-    expect(readJson(currentPath).validUntil).toMatch(/^2027-01-0/);
+    expect(await exists(currentPath)).toBe(true);
+    expect((await readJson(currentPath)).validUntil).toMatch(/^2027-01-0/);
     clock = new Date('2027-01-20T10:00:00Z');
-    expect(verifyArtifact(ctx.app.deps, out.clientHtml).isCurrent).toBe(false);
-    refreshCurrentDesignation(ctx.app.deps, id);
-    expect(existsSync(currentPath)).toBe(false);
-    expect(code(() => exportApproved(ctx.app.deps, id, R))).toBe('APPROVAL_INVALID');
-    expect(ctx.app.deps.store.getAssessment(id).state).toBe('stale');
-    expect(existsSync(currentPath)).toBe(false);
+    expect((await verifyArtifact(ctx.app.deps, await read(out.clientHtml))).isCurrent).toBe(false);
+    await refreshCurrentDesignation(ctx.app.deps, id);
+    expect(await exists(currentPath)).toBe(false);
+    expect(await code(() => exportApproved(ctx.app.deps, id, R))).toBe('APPROVAL_INVALID');
+    expect((await ctx.app.deps.store.getAssessment(id)).state).toBe('stale');
+    expect(await exists(currentPath)).toBe(false);
   });
 
   it('cancellation removes the designation', async () => {
-    ctx = tempApp();
+    ctx = await tempApp();
     const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    approveLatest(id);
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    await approveLatest(id);
     const path = ctx.app.deps.artifacts.currentPath(id);
-    ctx.app.deps.artifacts.replace(path, '{"reportVersion": 2}'); // planted pointer
-    expect(existsSync(path)).toBe(true);
-    cancelAssessment(ctx.app.deps, id, 'Engagement ended', R);
-    expect(existsSync(path)).toBe(false);
+    await ctx.app.deps.artifacts.replace(path, '{"reportVersion": 2}'); // planted pointer
+    expect(await exists(path)).toBe(true);
+    await cancelAssessment(ctx.app.deps, id, 'Engagement ended', R);
+    expect(await exists(path)).toBe(false);
   });
 
-  it('historical client artifacts are write-once', () => {
-    ctx = tempApp();
-    const store = new ArtifactStore(join(ctx.dir, 'art'));
-    const p = store.reportPath('as_0123456789abcdef', 'client', 1, 'html');
-    store.writeOnce(p, '<p>v1</p>');
-    store.writeOnce(p, '<p>v1</p>'); // identical bytes: no-op
-    expect(code(() => store.writeOnce(p, '<p>different</p>'))).toBe('ARTIFACT_IMMUTABLE');
-    expect(readFileSync(p, 'utf8')).toBe('<p>v1</p>');
+  it('historical client artifacts are write-once', async () => {
+    ctx = await tempApp();
+    const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
+    const art = ctx.app.deps.artifacts;
+    const p = art.reportPath(id, 'client', 9, 'html');
+    await art.writeOnce(p, '<p>v1</p>');
+    await art.writeOnce(p, '<p>v1</p>'); // identical bytes: no-op
+    expect(await code(() => art.writeOnce(p, '<p>different</p>'))).toBe('ARTIFACT_IMMUTABLE');
+    expect(await code(() => art.remove(p))).toBe('ARTIFACT_IMMUTABLE');
+    expect(await read(p)).toBe('<p>v1</p>');
+    // Paths are derived from app-issued IDs only.
+    expect(await code(() => art.write(`${id}/client/../../etc/passwd`, 'x'))).toBe('UNSAFE_PATH');
+    expect(await code(() => art.write('as_0123456789abcdef/client/report-v1.html', 'x'))).toBeDefined();
   });
 });
 
 describe('competing commands are serialized', () => {
-  it('a writer holding the lock makes approve wait and then fail with BUSY, changing nothing', async () => {
-    ctx = tempApp();
+  it('concurrent edit/approve/export commands leave a consistent history', async () => {
+    ctx = await tempApp();
     const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    const other = openApp({ dataDir: ctx.dir, busyTimeoutMs: 100 });
-    try {
-      ctx.app.deps.store.db.prepare('BEGIN IMMEDIATE').run(); // e.g. an edit in progress in another process
-      const t0 = Date.now();
-      expect(code(() => approve(other.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null }))).toBe('BUSY');
-      expect(Date.now() - t0).toBeGreaterThanOrEqual(90);
-      expect(code(() => applyReviewAction(other.deps, id, { type: 'reject', findingIds: ['P1'], reason: 'x' }, R))).toBe('BUSY');
-      expect(code(() => exportApproved(other.deps, id, R))).toBe('BUSY');
-      ctx.app.deps.store.db.prepare('ROLLBACK').run();
-      expect(other.deps.store.latestApproval(id)).toBeUndefined();
-      expect(latest(other, id).version).toBe(v.version);
-      // Once the lock is released the same command succeeds.
-      approve(other.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
-      expect(ctx.app.deps.store.getAssessment(id).state).toBe('approved');
-    } finally {
-      other.close();
-    }
-  });
-
-  it('concurrent CLI processes (edit/approve/export) leave a consistent history', async () => {
-    ctx = tempApp();
-    const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    const tsx = join(PROJECT_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-    const main = join(PROJECT_ROOT, 'src', 'cli', 'main.ts');
-    const run = (args: string[]) =>
-      new Promise<{ args: string[]; code: number | null; out: string }>((resolve) => {
-        const p = spawn(process.execPath, [tsx, main, ...args], { env: { ...process.env, GI_DATA_DIR: ctx.dir, GI_REVIEWER: 'Stress' } });
-        let out = '';
-        p.stdout.on('data', (d) => (out += d));
-        p.stderr.on('data', (d) => (out += d));
-        p.on('close', (c) => resolve({ args, code: c, out }));
-      });
-    const approveArgs = ['approve', id, '--version', String(v.version), '--hash', v.hash.slice(0, 16)];
-    const jobs = [
-      approveArgs,
-      ['export', id],
-      ['review', 'edit', id, 'P1', '--set', 'cheapestTest=Ask the owner which page the quote link should open (A).', '--reason', 'A'],
-      approveArgs,
-      ['export', id],
-      ['review', 'edit', id, 'P1', '--set', 'cheapestTest=Ask the owner which page the quote link should open (B).', '--reason', 'B'],
-      ['export', id],
-      ['status', id],
-    ];
-    const results = await Promise.all(jobs.map(run));
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v = await latest(ctx.app, id);
+    const deps = ctx.app.deps;
+    const doApprove = () => approve(deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: 'Stress', reviewMinutes: null, note: null });
+    const doExport = () => exportApproved(deps, id, 'Stress');
+    const doEdit = (tag: string) =>
+      applyReviewAction(deps, id, { type: 'edit', findingId: 'P1', changes: { cheapestTest: `Ask the owner which page the quote link should open (${tag}).` }, reason: tag }, 'Stress');
+    const jobs = [doApprove, doExport, () => doEdit('A'), doApprove, doExport, () => doEdit('B'), doExport];
+    const results = await Promise.allSettled(jobs.map((j) => j()));
     for (const r of results) {
-      // 0 = success; 1 = a refused command with a known error code. Never an unexpected crash (2).
-      expect([0, 1], `${r.args.join(' ')}\n${r.out}`).toContain(r.code);
-      if (r.code === 1) expect(r.out, r.args.join(' ')).toMatch(/Error \[(BUSY|VERSION_MISMATCH|HASH_MISMATCH|NOT_REVIEWABLE|APPROVAL_INVALID|NOT_APPROVED|APPROVAL_BLOCKED)\]/);
+      if (r.status === 'rejected') {
+        expect((r.reason as { code?: string }).code).toMatch(/^(BUSY|VERSION_MISMATCH|HASH_MISMATCH|NOT_REVIEWABLE|APPROVAL_INVALID|NOT_APPROVED|APPROVAL_BLOCKED)$/);
+      }
     }
-    expect(results.filter((r) => r.args[1] === 'edit').every((r) => r.code === 0 || /BUSY/.test(r.out))).toBe(true);
+    await expectConsistentHistory(ctx.app, id);
+  });
+});
 
-    // Replay the event log: every approval names the version that was current at that moment.
-    const store = ctx.app.deps.store;
-    const events = store.listEvents(id);
-    let version = 1;
-    let approvedVersion: number | null = null;
-    for (const e of events) {
-      const actor = JSON.parse(e.actor_json) as { command?: string };
-      if (actor.command?.startsWith('review-')) {
-        version += 1;
-        approvedVersion = null;
-      }
-      if (actor.command === 'approve') {
-        const m = /Approved version (\d+)/.exec(e.reason);
-        expect(Number(m?.[1])).toBe(version);
-        approvedVersion = version;
-      }
-      if (actor.command === 'export') expect(approvedVersion, e.reason).toBe(version);
+async function expectConsistentHistory(app: Awaited<ReturnType<typeof tempApp>>['app'], id: string): Promise<void> {
+  const store = app.deps.store;
+  // Replay the event log: every approval names the version that was current at that moment.
+  const events = await store.listEvents(id);
+  let version = 1;
+  let approvedVersion: number | null = null;
+  for (const e of events) {
+    const actor = JSON.parse(e.actor_json) as { command?: string };
+    if (actor.command?.startsWith('review-')) {
+      version += 1;
+      approvedVersion = null;
     }
-    expect(store.latestReportVersion(id)!.version).toBe(version);
-    // Every client export is bound to an approval of exactly that version and hash.
-    for (const ex of store.listExports(id).filter((x) => x.kind === 'approved')) {
-      const ap = store.db.prepare('SELECT * FROM approvals WHERE id = ?').get(ex.approval_id) as { report_version: number; content_hash: string };
-      expect(ap).toMatchObject({ report_version: ex.report_version, content_hash: ex.content_hash });
+    if (actor.command === 'approve') {
+      const m = /Approved version (\d+)/.exec(e.reason);
+      expect(Number(m?.[1])).toBe(version);
+      approvedVersion = version;
     }
-    // The designation, if present, matches what the store says is current.
-    const cur = currentApprovedReport(ctx.app.deps, id).current;
-    const path = ctx.app.deps.artifacts.currentPath(id);
-    if (cur) expect(readJson(path).reportVersion).toBe(cur.version);
-    else expect(existsSync(path)).toBe(false);
-  }, 120_000);
+    if (actor.command === 'export') expect(approvedVersion, e.reason).toBe(version);
+  }
+  expect((await store.latestReportVersion(id))!.version).toBe(version);
+  // Every client export is bound to an approval of exactly that version and hash.
+  for (const ex of (await store.listExports(id)).filter((x) => x.kind === 'approved')) {
+    const [ap] = await app.db.query<{ report_version: number; content_hash: string }>('SELECT report_version, content_hash FROM gi.approvals WHERE id = $1', [ex.approval_id]);
+    expect(ap).toMatchObject({ report_version: ex.report_version, content_hash: ex.content_hash });
+  }
+  // The designation, if present, matches what the store says is current.
+  const cur = (await currentApprovedReport(app.deps, id)).current;
+  const path = app.deps.artifacts.currentPath(id);
+  const designation = await app.deps.artifacts.get(path);
+  if (cur) expect(JSON.parse(designation!.content).reportVersion).toBe(cur.version);
+  else expect(designation).toBeNull();
+}
+
+/*
+ * Real Postgres only (PGlite has a single connection, so a second session
+ * cannot hold a lock): set GI_TEST_DATABASE_URL to a disposable database.
+ */
+const PG = process.env.GI_TEST_DATABASE_URL;
+describe.skipIf(!PG)('row locks across connections (Postgres)', () => {
+  it('a session holding the assessment lock makes approve wait and then fail with BUSY, changing nothing', async () => {
+    const a = await openApp({ databaseUrl: PG!, config: { ...TEST_CONFIG, databaseUrl: PG! } });
+    const { Pool } = await import('pg');
+    const pool = new Pool({ connectionString: PG });
+    const holder = await pool.connect();
+    try {
+      const { assessmentId: id } = await assessFixture(a, 'broken-quote-link');
+      await applyReviewAction(a.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+      const v = await latest(a, id);
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM gi.assessments WHERE id = $1 FOR UPDATE', [id]);
+      const t0 = Date.now();
+      await expect(approve(a.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null })).rejects.toMatchObject({ code: 'BUSY' });
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(10_000); // waited for the pool's 15 s lock_timeout
+      await holder.query('ROLLBACK');
+      expect(await a.deps.store.latestApproval(id)).toBeUndefined();
+      await approve(a.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
+      expect((await a.deps.store.getAssessment(id)).state).toBe('approved');
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      holder.release();
+      await pool.end();
+      await a.close();
+    }
+  }, 60_000);
 });

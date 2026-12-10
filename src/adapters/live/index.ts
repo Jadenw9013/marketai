@@ -1,54 +1,56 @@
 import { GiError } from '../../domain/errors.js';
-import type { ModelClient, ModelRequest, ModelResponse } from '../../analysis/model-types.js';
-import type { PageSpeedAdapter, WebsiteAdapter } from '../types.js';
+import type { ServerConfig } from '../../config/env.js';
+import { liveReadiness } from '../../config/env.js';
+import type { RunAdapters } from '../../pipeline/context.js';
+import { decideSource, type SourcePolicyFile } from '../../policy/source-policy.js';
+import type { IdentityAdapter, OperatorObservationSource } from '../types.js';
+import { AnthropicModelClient } from './anthropic.js';
+import { DataForSeoIdentityAdapter } from './dataforseo.js';
+import { FirecrawlWebsiteAdapter } from './firecrawl.js';
+import { PageSpeedInsightsAdapter } from './pagespeed.js';
 
-/*
- * Live provider adapters are declared behind the same interfaces as the fixture
- * adapters but are DISABLED in Milestone 1. They contain no HTTP code. Before
- * enabling any of them (M2), the following must exist and be tested:
- *  - a reviewed, enabled source policy (config/source-policies.json) with a price;
- *  - credentials supplied by the operator (never committed);
- *  - explicit-URL scraping only (no crawl/agent actions), target-status checks;
- *  - follow-up requests built from validated task IDs against the configured
- *    origin only (see policy/url.ts assertProviderOrigin), no credential forwarding;
- *  - budget reservations, bounded retries, timeouts, and response byte limits.
+export { AnthropicModelClient } from './anthropic.js';
+export { FirecrawlWebsiteAdapter } from './firecrawl.js';
+export { PageSpeedInsightsAdapter } from './pagespeed.js';
+export { DataForSeoIdentityAdapter } from './dataforseo.js';
+
+/** Used when no search provider is configured: identity candidates then come from operator input only. */
+const NO_IDENTITY_LOOKUP: IdentityAdapter = {
+  sourceId: 'no_identity_lookup',
+  mode: 'live',
+  async lookup() {
+    return [];
+  },
+};
+
+const NO_OPERATOR_OBSERVATIONS: OperatorObservationSource = {
+  sourceId: 'operator',
+  async list() {
+    return [];
+  },
+};
+
+/**
+ * Live adapters for one run. Refuses unless the model and website collector
+ * are configured and their source policies are reviewed and enabled.
  */
-
-export class LiveAdapterDisabledError extends GiError {
-  constructor(sourceId: string) {
-    super('LIVE_ADAPTER_DISABLED', `Live adapter "${sourceId}" is disabled in Milestone 1 (fixture mode only).`);
+export function createLiveAdapters(config: ServerConfig, policies: SourcePolicyFile): RunAdapters {
+  const readiness = liveReadiness(config);
+  if (!readiness.ready) throw new GiError('CREDENTIALS_MISSING', `Live research is not configured: missing ${readiness.missing.join(', ')}.`);
+  for (const id of ['anthropic', 'firecrawl']) {
+    const d = decideSource(policies, id);
+    if (!d.allowed) throw new GiError('SOURCE_DISABLED', d.reason);
   }
-}
-
-export class FirecrawlWebsiteAdapter implements WebsiteAdapter {
-  readonly sourceId = 'firecrawl';
-  readonly mode = 'live' as const;
-  async scrape(): Promise<never> {
-    throw new LiveAdapterDisabledError(this.sourceId);
-  }
-}
-
-export class PageSpeedInsightsAdapter implements PageSpeedAdapter {
-  readonly sourceId = 'pagespeed_insights';
-  readonly mode = 'live' as const;
-  async run(): Promise<never> {
-    throw new LiveAdapterDisabledError(this.sourceId);
-  }
-}
-
-export class AnthropicModelClient implements ModelClient {
-  readonly id = 'anthropic-disabled';
-  readonly kind = 'live' as const;
-  // When implemented: send `system` + bounded `input` only, with no tools, and
-  // return the raw text for strict parsing by the analysis module.
-  async complete(_request: ModelRequest): Promise<ModelResponse> {
-    throw new LiveAdapterDisabledError('anthropic');
-  }
-}
-
-export function createLiveAdapters(): never {
-  throw new GiError(
-    'LIVE_MODE_DISABLED',
-    'Live mode is disabled in Milestone 1. Configure reviewed source policies, credentials, and budgets in M2.',
-  );
+  return {
+    mode: 'live',
+    synthetic: false,
+    website: new FirecrawlWebsiteAdapter({ apiKey: config.firecrawl!.apiKey, timeoutMs: 75_000 }),
+    pagespeed: new PageSpeedInsightsAdapter({ apiKey: config.pagespeed.apiKey, timeoutMs: 90_000 }),
+    identity: config.dataforseo
+      ? new DataForSeoIdentityAdapter({ ...config.dataforseo, timeoutMs: 60_000 })
+      : NO_IDENTITY_LOOKUP,
+    operator: NO_OPERATOR_OBSERVATIONS,
+    model: new AnthropicModelClient({ ...config.anthropic!, timeoutMs: 240_000 }),
+    forbiddenOutputStrings: [],
+  };
 }

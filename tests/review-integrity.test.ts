@@ -7,12 +7,14 @@ import { applyReviewAction, PATCH_MAX_BYTES, readPatchFile, validateChanges } fr
 import { latest, tempApp } from './helpers.js';
 
 const R = 'Integrity Reviewer';
-let ctx: ReturnType<typeof tempApp>;
-afterEach(() => ctx?.cleanup());
+let ctx: Awaited<ReturnType<typeof tempApp>>;
+afterEach(async () => {
+  await ctx?.cleanup();
+});
 
-function code(fn: () => unknown): string | undefined {
+async function code(fn: () => unknown): Promise<string | undefined> {
   try {
-    fn();
+    await fn();
   } catch (e) {
     return (e as { code?: string }).code;
   }
@@ -20,7 +22,7 @@ function code(fn: () => unknown): string | undefined {
 }
 
 async function brokenLink() {
-  ctx = tempApp();
+  ctx = await tempApp();
   const { assessmentId: id } = await assessFixture(ctx.app, 'broken-quote-link');
   return id;
 }
@@ -38,18 +40,18 @@ describe('edits cannot touch protected fields', () => {
 
   it('refuses every protected, structural, or prototype path and creates no version', async () => {
     const id = await brokenLink();
-    const before = latest(ctx.app, id);
+    const before = await latest(ctx.app, id);
     for (const field of OBSERVATION_PROTECTED) {
       // Object.fromEntries defines own properties, as the CLI and patch reader do.
       const changes = Object.fromEntries([[field, 'x']]);
-      expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'O1', changes, reason: 'probe' }, R)), `O1.${field}`).toBe('EDIT_INVALID');
+      expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'O1', changes, reason: 'probe' }, R)), `O1.${field}`).toBe('EDIT_INVALID');
     }
     for (const field of OPPORTUNITY_PROTECTED) {
       const changes = Object.fromEntries([[field, 'x']]);
-      expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes, reason: 'probe' }, R)), `P1.${field}`).toBe('EDIT_INVALID');
+      expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: 'P1', changes, reason: 'probe' }, R)), `P1.${field}`).toBe('EDIT_INVALID');
     }
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    expect(latest(ctx.app, id).hash).toBe(before.hash);
+    expect((await latest(ctx.app, id)).hash).toBe(before.hash);
   });
 
   it('refuses wrongly typed or empty values for editable fields', async () => {
@@ -68,65 +70,65 @@ describe('edits cannot touch protected fields', () => {
       ['P1', {}],
     ];
     for (const [finding, changes] of bad) {
-      expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: finding, changes, reason: 'probe' }, R)), JSON.stringify(changes)).toBe('EDIT_INVALID');
+      expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: finding, changes, reason: 'probe' }, R)), JSON.stringify(changes)).toBe('EDIT_INVALID');
     }
-    expect(latest(ctx.app, id).version).toBe(1);
+    expect((await latest(ctx.app, id)).version).toBe(1);
   });
 });
 
 describe('edits re-open dependent decisions and re-run validators', () => {
   it('editing an observation returns accepted opportunities that rely on it to pending', async () => {
     const id = await brokenLink();
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v2 = latest(ctx.app, id).content;
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v2 = (await latest(ctx.app, id)).content;
     const p1 = v2.opportunities.find((p) => p.id === 'P1')!;
     expect(p1.review.decision).toBe('accepted');
     const basis = p1.observationIds[0]!;
     const unrelated = v2.observations.find((o) => !p1.observationIds.includes(o.id))!;
 
     // An unrelated observation edit leaves P1's acceptance alone.
-    const r1 = applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: unrelated.id, changes: { limitations: ['Checked on the inspected pages only.'] }, reason: 'Clarify' }, R);
+    const r1 = await applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: unrelated.id, changes: { limitations: ['Checked on the inspected pages only.'] }, reason: 'Clarify' }, R);
     expect(r1.reopened).toEqual([]);
 
-    const r2 = applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes: { limitations: ['Measured once by the collector.'] }, reason: 'Clarify scope' }, R);
+    const r2 = await applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes: { limitations: ['Measured once by the collector.'] }, reason: 'Clarify scope' }, R);
     expect(r2.reopened).toEqual(['P1']);
-    const v4 = latest(ctx.app, id).content;
+    const v4 = (await latest(ctx.app, id)).content;
     expect(v4.opportunities.find((p) => p.id === 'P1')!.review).toMatchObject({ decision: 'pending', reviewer: R });
     expect(v4.opportunities.find((p) => p.id === 'P1')!.review.reason).toMatch(new RegExp(`observation ${basis}`));
-    expect(ctx.app.deps.store.listReviewDecisions(id).some((d) => d.finding_id === 'P1' && d.decision === 'pending' && d.report_version === 4)).toBe(true);
+    expect((await ctx.app.deps.store.listReviewDecisions(id)).some((d) => d.finding_id === 'P1' && d.decision === 'pending' && d.report_version === 4)).toBe(true);
     // Approval is blocked until the reviewer looks at P1 again.
-    expect(approvalBlockers(ctx.app.deps, id).blockers.join(' ')).toMatch(/awaiting a review decision: P1/);
-    applyReviewAction(ctx.app.deps, id, { type: 'accept', findingIds: ['P1'], reason: 'Still follows from the edited observation' }, R);
-    expect(approvalBlockers(ctx.app.deps, id).blockers).toEqual([]);
+    expect((await approvalBlockers(ctx.app.deps, id)).blockers.join(' ')).toMatch(/awaiting a review decision: P1/);
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept', findingIds: ['P1'], reason: 'Still follows from the edited observation' }, R);
+    expect((await approvalBlockers(ctx.app.deps, id)).blockers).toEqual([]);
   });
 
   it('validators run on the edited text, not only on the field names', async () => {
     const id = await brokenLink();
-    const basis = latest(ctx.app, id).content.opportunities[0]!.observationIds[0]!;
+    const basis = (await latest(ctx.app, id)).content.opportunities[0]!.observationIds[0]!;
     for (const statement of ['Fixing this link will raise revenue by 40%.', 'See <b>this</b>.', 'Email owner@brightwater-plumbing.example for details.']) {
-      expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes: { statement }, reason: 'probe' }, R)), statement).toBe('EDIT_REJECTED');
+      expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes: { statement }, reason: 'probe' }, R)), statement).toBe('EDIT_REJECTED');
     }
-    expect(latest(ctx.app, id).version).toBe(1);
+    expect((await latest(ctx.app, id)).version).toBe(1);
   });
 });
 
 describe('acceptance cannot override deterministic blockers', () => {
   it('accept refuses an invalid finding; accept-pending skips it; approval stays blocked', async () => {
     const id = await brokenLink();
-    const basis = latest(ctx.app, id).content.opportunities[0]!.observationIds[0]!;
-    applyReviewAction(ctx.app.deps, id, { type: 'reject', findingIds: [basis], reason: 'Could not reproduce' }, R);
+    const basis = (await latest(ctx.app, id)).content.opportunities[0]!.observationIds[0]!;
+    await applyReviewAction(ctx.app.deps, id, { type: 'reject', findingIds: [basis], reason: 'Could not reproduce' }, R);
     // P1 now depends on a rejected observation.
-    expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'accept', findingIds: ['P1'], reason: 'Looks fine' }, R))).toBe('ACCEPT_BLOCKED');
-    const bulk = applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked the rest' }, R);
+    expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'accept', findingIds: ['P1'], reason: 'Looks fine' }, R))).toBe('ACCEPT_BLOCKED');
+    const bulk = await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked the rest' }, R);
     expect(bulk.skipped.map((s) => s.findingId)).toEqual(['P1']);
     expect(bulk.skipped[0]!.issues.join(' ')).toMatch(/DEPENDS_ON_REJECTED_OBSERVATION/);
-    const c = latest(ctx.app, id).content;
+    const c = (await latest(ctx.app, id)).content;
     expect(c.opportunities[0]!.review.decision).toBe('pending');
     expect(c.observations.filter((o) => o.id !== basis).every((o) => o.review.decision === 'accepted')).toBe(true);
     // Only the invalid finding is left, so a second bulk accept accepts nothing.
-    expect(code(() => applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'again' }, R))).toBe('ACCEPT_BLOCKED');
-    const v = latest(ctx.app, id);
-    expect(code(() => approve(ctx.app.deps, id, { version: v.version, hash: v.hash, reviewer: R, reviewMinutes: null, note: null }))).toBe('APPROVAL_BLOCKED');
+    expect(await code(() => applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'again' }, R))).toBe('ACCEPT_BLOCKED');
+    const v = await latest(ctx.app, id);
+    expect(await code(() => approve(ctx.app.deps, id, { version: v.version, hash: v.hash, reviewer: R, reviewMinutes: null, note: null }))).toBe('APPROVAL_BLOCKED');
   });
 });
 
@@ -139,13 +141,13 @@ describe('patch files', () => {
 
   it('accepts UTF-8 (with or without BOM) and stores text with quotes, accents, and pipes exactly', async () => {
     const id = await brokenLink();
-    const basis = latest(ctx.app, id).content.opportunities[0]!.observationIds[0]!;
+    const basis = (await latest(ctx.app, id)).content.opportunities[0]!.observationIds[0]!;
     const statement = 'The "Request a quote" link on the inspected home page returned HTTP 404 | café-style “smart quotes” kept.';
     const patch = { statement, limitations: ['Measured once | by the collector.', 'Fixture replay; not a live check.'] };
     const p = write('patch.json', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(patch), 'utf8')]));
     const changes = readPatchFile(p);
-    applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes, reason: 'Edited from a patch file' }, R);
-    const o = latest(ctx.app, id).content.observations.find((x) => x.id === basis)!;
+    await applyReviewAction(ctx.app.deps, id, { type: 'edit', findingId: basis, changes, reason: 'Edited from a patch file' }, R);
+    const o = (await latest(ctx.app, id)).content.observations.find((x) => x.id === basis)!;
     expect(o.statement).toBe(statement);
     expect(o.limitations).toEqual(patch.limitations);
   });
@@ -154,16 +156,16 @@ describe('patch files', () => {
     await brokenLink();
     const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('{"statement":"x"}', 'utf16le')]);
     expect(() => readPatchFile(write('u16.json', utf16))).toThrow(/UTF-16\. Save it as UTF-8/);
-    expect(code(() => readPatchFile(write('bad.json', Buffer.from([0x7b, 0x22, 0x73, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d]))))).toBe('EDIT_INVALID');
-    expect(code(() => readPatchFile(write('arr.json', '["statement"]')))).toBe('EDIT_INVALID');
-    expect(code(() => readPatchFile(write('null.json', 'null')))).toBe('EDIT_INVALID');
-    expect(code(() => readPatchFile(write('trunc.json', '{"statement": "x"')))).toBe('EDIT_INVALID');
-    expect(code(() => readPatchFile(write('big.json', JSON.stringify({ statement: 'x'.repeat(PATCH_MAX_BYTES) }))))).toBe('EDIT_INVALID');
-    expect(code(() => readPatchFile(join(ctx.dir, 'missing.json')))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(write('bad.json', Buffer.from([0x7b, 0x22, 0x73, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d]))))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(write('arr.json', '["statement"]')))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(write('null.json', 'null')))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(write('trunc.json', '{"statement": "x"')))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(write('big.json', JSON.stringify({ statement: 'x'.repeat(PATCH_MAX_BYTES) }))))).toBe('EDIT_INVALID');
+    expect(await code(() => readPatchFile(join(ctx.dir, 'missing.json')))).toBe('EDIT_INVALID');
     // JSON.parse makes "__proto__" an own key; validation refuses it and nothing is polluted.
     const proto = readPatchFile(write('proto.json', '{"__proto__": {"polluted": true}, "statement": "x"}'));
-    expect(code(() => validateChanges('O1', proto))).toBe('EDIT_INVALID');
-    expect(code(() => validateChanges('O1', readPatchFile(write('ev.json', '{"evidenceRefs": []}'))))).toBe('EDIT_INVALID');
+    expect(await code(() => validateChanges('O1', proto))).toBe('EDIT_INVALID');
+    expect(await code(() => validateChanges('O1', readPatchFile(write('ev.json', '{"evidenceRefs": []}'))))).toBe('EDIT_INVALID');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });
@@ -171,10 +173,10 @@ describe('patch files', () => {
 describe('approval binding', () => {
   it('records version, full hash, evidence set, and manifest; a 16-hex prefix is only the confirmation', async () => {
     const id = await brokenLink();
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    const r = approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16).toUpperCase(), reviewer: R, reviewMinutes: null, note: null });
-    const row = ctx.app.deps.store.latestApproval(id)!;
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v = await latest(ctx.app, id);
+    const r = await approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16).toUpperCase(), reviewer: R, reviewMinutes: null, note: null });
+    const row = (await ctx.app.deps.store.latestApproval(id))!;
     expect(row).toMatchObject({
       id: r.approvalId,
       assessment_id: id,
@@ -185,48 +187,49 @@ describe('approval binding', () => {
       manifest_hash: v.content.scope.manifestHash,
     });
     expect(row.content_hash).toHaveLength(64);
-    expect(approvalStatus(ctx.app.deps, id).valid).toBe(true);
+    expect((await approvalStatus(ctx.app.deps, id)).valid).toBe(true);
   });
 
-  it('an approval row without evidence binding (pre-migration) is not valid', async () => {
+  it('an approval row without evidence binding cannot exist', async () => {
     const id = await brokenLink();
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
-    ctx.app.deps.store.db
-      .prepare("INSERT INTO approvals (id, assessment_id, report_version, content_hash, reviewer, note, review_minutes, approved_at) VALUES ('ap_legacy', ?, ?, ?, 'old', NULL, NULL, '2026-12-01T00:00:00Z')")
-      .run(id, v.version, v.hash);
-    const st = approvalStatus(ctx.app.deps, id);
-    expect(st.valid).toBe(false);
-    expect(st.reasons.join(' ')).toMatch(/predates evidence binding/);
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v = await latest(ctx.app, id);
+    await expect(
+      ctx.app.db.query(
+        "INSERT INTO gi.approvals (id, assessment_id, report_version, content_hash, reviewer, note, review_minutes, approved_at) VALUES ('ap_legacy', $1, $2, $3, 'old', NULL, NULL, '2026-12-01T00:00:00Z')",
+        [id, v.version, v.hash],
+      ),
+    ).rejects.toThrow(/null value|not-null/i);
   });
 
   it('an approval row bound to a different evidence set or manifest is not valid', async () => {
     const id = await brokenLink();
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
-    const insert = ctx.app.deps.store.db.prepare(
-      `INSERT INTO approvals (id, assessment_id, report_version, content_hash, evidence_set_hash, manifest_id, manifest_hash, reviewer, note, review_minutes, approved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'forged', NULL, NULL, '2026-12-08T00:00:00Z')`,
-    );
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v = await latest(ctx.app, id);
+    await approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
+    const insert = (apId: string, evHash: string, mfHash: string) =>
+      ctx.app.db.query(
+        `INSERT INTO gi.approvals (id, assessment_id, report_version, content_hash, evidence_set_hash, manifest_id, manifest_hash, reviewer, note, review_minutes, approved_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'forged', NULL, NULL, '2026-12-08T00:00:00Z')`,
+        [apId, id, v.version, v.hash, evHash, v.content.scope.manifestId, mfHash],
+      );
     // Same version and content hash, but granted against another evidence state.
-    insert.run('ap_forged_ev', id, v.version, v.hash, 'f'.repeat(64), v.content.scope.manifestId, v.content.scope.manifestHash);
-    expect(approvalStatus(ctx.app.deps, id).reasons.join(' ')).toMatch(/different evidence set/);
-    insert.run('ap_forged_mf', id, v.version, v.hash, v.content.evidenceSetHash, v.content.scope.manifestId, 'e'.repeat(64));
-    const st = approvalStatus(ctx.app.deps, id);
+    await insert('ap_forged_ev', 'f'.repeat(64), v.content.scope.manifestHash);
+    expect((await approvalStatus(ctx.app.deps, id)).reasons.join(' ')).toMatch(/different evidence set/);
+    await insert('ap_forged_mf', v.content.evidenceSetHash, 'e'.repeat(64));
+    const st = await approvalStatus(ctx.app.deps, id);
     expect(st.valid).toBe(false);
     expect(st.reasons.join(' ')).toMatch(/different manifest/);
   });
 
   it('cancelling an approved assessment invalidates its approval', async () => {
     const id = await brokenLink();
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
-    const v = latest(ctx.app, id);
-    approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, R);
+    const v = await latest(ctx.app, id);
+    await approve(ctx.app.deps, id, { version: v.version, hash: v.hash.slice(0, 16), reviewer: R, reviewMinutes: null, note: null });
     const { cancelAssessment } = await import('../src/pipeline/run.js');
-    cancelAssessment(ctx.app.deps, id, 'Client withdrew', R);
-    const st = approvalStatus(ctx.app.deps, id);
+    await cancelAssessment(ctx.app.deps, id, 'Client withdrew', R);
+    const st = await approvalStatus(ctx.app.deps, id);
     expect(st.valid).toBe(false);
     expect(st.reasons.join(' ')).toMatch(/cancelled/);
   });

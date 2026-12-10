@@ -16,6 +16,9 @@ export const ID_PREFIXES = {
   exportRecord: 'ex',
   modelCall: 'mc',
   reviewDecision: 'rd',
+  user: 'usr',
+  job: 'job',
+  ledger: 'led',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

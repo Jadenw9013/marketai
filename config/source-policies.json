@@ -1,11 +1,13 @@
 {
-  "version": "2026-12-08.m1",
+  "version": "2026-12-09.1",
   "policies": [
     {
       "sourceId": "fixture_website",
       "kind": "fixture",
       "enabled": true,
-      "permittedOperations": ["replay"],
+      "permittedOperations": [
+        "replay"
+      ],
       "retention": "Local private database only; synthetic content.",
       "modelProcessing": "Allowed: synthetic content created for this project.",
       "derivation": "Allowed.",
@@ -19,7 +21,9 @@
       "sourceId": "fixture_pagespeed",
       "kind": "fixture",
       "enabled": true,
-      "permittedOperations": ["replay"],
+      "permittedOperations": [
+        "replay"
+      ],
       "retention": "Local private database only; synthetic content.",
       "modelProcessing": "Allowed: synthetic content.",
       "derivation": "Allowed.",
@@ -33,7 +37,9 @@
       "sourceId": "fixture_directory",
       "kind": "fixture",
       "enabled": true,
-      "permittedOperations": ["replay"],
+      "permittedOperations": [
+        "replay"
+      ],
       "retention": "Local private database only; synthetic content.",
       "modelProcessing": "Allowed: synthetic content.",
       "derivation": "Allowed.",
@@ -47,7 +53,9 @@
       "sourceId": "operator",
       "kind": "operator",
       "enabled": true,
-      "permittedOperations": ["record_observation"],
+      "permittedOperations": [
+        "record_observation"
+      ],
       "retention": "Local private database only.",
       "modelProcessing": "Allowed.",
       "derivation": "Allowed; always labeled as operator-reported.",
@@ -55,49 +63,56 @@
       "termsUrl": null,
       "reviewDate": "2026-12-08",
       "worstCaseUsdPerCall": 0,
-      "notes": "In M1 operator observations come from fixtures."
+      "notes": "Operator observations recorded in fixtures, or by a reviewer in the app."
     },
     {
       "sourceId": "firecrawl",
       "kind": "live",
-      "enabled": false,
-      "permittedOperations": ["scrape_explicit_url"],
-      "retention": "UNREVIEWED",
-      "modelProcessing": "UNREVIEWED",
-      "derivation": "UNREVIEWED",
-      "attribution": "UNREVIEWED",
+      "enabled": true,
+      "permittedOperations": [
+        "scrape_explicit_url",
+        "map_site_urls"
+      ],
+      "retention": "Page text, links and metadata are stored as evidence in the private workspace database (evidence is treated as stale after the evidence TTL; records remain until purged). Requests set maxAge 0 and storeInCache false so Firecrawl is not asked to cache.",
+      "modelProcessing": "Allowed: public page content of the declared target and declared comparators is sent to the configured model provider, bounded and labeled untrusted.",
+      "derivation": "Findings cite collector-issued evidence IDs. Raw excerpts appear only in internal views, never in client reports.",
+      "attribution": "Collected via Firecrawl from the public website.",
       "termsUrl": "https://docs.firecrawl.dev/features/scrape",
-      "reviewDate": null,
-      "worstCaseUsdPerCall": null,
-      "notes": "Disabled until terms, retention, budget and credentials are reviewed (R10). Crawl/agent actions never enabled in v1."
+      "reviewDate": "2026-12-09",
+      "worstCaseUsdPerCall": 0,
+      "notes": "Free plan: about 1 credit per scrape or map, 1,000 credits per month. Explicit URLs only: no crawl, actions, interaction, LLM extraction, or enhanced proxies; blocked sites stay blocked. Reviewed from public provider documentation by the build agent on 2026-12-09 (provisional): the workspace owner must confirm the provider terms for their own plan before relying on this source."
     },
     {
       "sourceId": "pagespeed_insights",
       "kind": "live",
-      "enabled": false,
-      "permittedOperations": ["run_pagespeed"],
-      "retention": "UNREVIEWED",
-      "modelProcessing": "UNREVIEWED",
-      "derivation": "UNREVIEWED",
-      "attribution": "UNREVIEWED",
+      "enabled": true,
+      "permittedOperations": [
+        "run_pagespeed"
+      ],
+      "retention": "Lab and field performance metrics stored as evidence in the private workspace database.",
+      "modelProcessing": "Allowed: metric values only.",
+      "derivation": "Lab and field data are reported separately; missing field data stays missing.",
+      "attribution": "Google PageSpeed Insights (Lighthouse lab data; CrUX field data when available).",
       "termsUrl": "https://developers.google.com/speed/docs/insights/v5/about",
-      "reviewDate": null,
-      "worstCaseUsdPerCall": null,
-      "notes": "Disabled until reviewed (R10)."
+      "reviewDate": "2026-12-09",
+      "worstCaseUsdPerCall": 0,
+      "notes": "No charge. Without PAGESPEED_API_KEY a low shared quota applies. Reviewed from public provider documentation by the build agent on 2026-12-09 (provisional): the workspace owner must confirm the provider terms for their own plan before relying on this source."
     },
     {
       "sourceId": "dataforseo",
       "kind": "live",
-      "enabled": false,
-      "permittedOperations": ["serp_organic_live_advanced"],
-      "retention": "UNREVIEWED",
-      "modelProcessing": "UNREVIEWED",
-      "derivation": "UNREVIEWED",
-      "attribution": "UNREVIEWED",
+      "enabled": true,
+      "permittedOperations": [
+        "serp_organic_live_advanced"
+      ],
+      "retention": "Only identity candidates derived from the results (name, domain, phone, source) are stored.",
+      "modelProcessing": "Not sent to the model; used only to propose identity candidates for operator confirmation.",
+      "derivation": "Candidates are proposals; the operator confirms identity before research.",
+      "attribution": "Google organic results via DataForSEO.",
       "termsUrl": "https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/",
-      "reviewDate": null,
-      "worstCaseUsdPerCall": null,
-      "notes": "Disabled until reviewed (R10). No search adapter implemented in M1."
+      "reviewDate": "2026-12-09",
+      "worstCaseUsdPerCall": 0.01,
+      "notes": "Optional. Pay-as-you-go; the per-task price was not verified in this build, so $0.01 is reserved and the cost reported in each response is settled. Reviewed from public provider documentation by the build agent on 2026-12-09 (provisional): the workspace owner must confirm the provider terms for their own plan before relying on this source."
     },
     {
       "sourceId": "google_places",
@@ -116,16 +131,18 @@
     {
       "sourceId": "anthropic",
       "kind": "model",
-      "enabled": false,
-      "permittedOperations": ["messages_without_tools"],
-      "retention": "UNREVIEWED",
-      "modelProcessing": "UNREVIEWED",
-      "derivation": "UNREVIEWED",
-      "attribution": "UNREVIEWED",
-      "termsUrl": null,
-      "reviewDate": null,
-      "worstCaseUsdPerCall": null,
-      "notes": "Live model disabled in M1; the deterministic stub is used instead."
+      "enabled": true,
+      "permittedOperations": [
+        "messages_without_tools"
+      ],
+      "retention": "Requests and responses are recorded in the private workspace database (model_calls) with the run integrity marker redacted.",
+      "modelProcessing": "The model receives fixed instructions plus bounded, labeled-untrusted evidence. No tools, no network, no state changes.",
+      "derivation": "Model output is parsed strictly and validated against collector-issued evidence; the critic is not evidence.",
+      "attribution": "Analysis drafted with Claude and reviewed by a human before approval.",
+      "termsUrl": "https://www.anthropic.com/legal/commercial-terms",
+      "reviewDate": "2026-12-09",
+      "worstCaseUsdPerCall": 1.0,
+      "notes": "Per-call cost is reserved from the token estimate and max output tokens (config/prices.json) and settled from reported usage; this per-call figure is a policy ceiling. Reviewed from public provider documentation by the build agent on 2026-12-09 (provisional): the workspace owner must confirm the provider terms for their own plan before relying on this source."
     }
   ]
 }

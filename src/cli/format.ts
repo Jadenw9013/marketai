@@ -1,4 +1,6 @@
 import type { App } from '../app.js';
+import { join } from 'node:path';
+import { LocalCopyDir } from '../storage/artifacts.js';
 import { approvalBlockers, approvalStatus, loadLatestVersion, refreshCurrentDesignation } from '../reports/approval.js';
 import type { ReportContent } from '../domain/schemas.js';
 
@@ -25,43 +27,49 @@ function ascii(s: string): string {
   return s.replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[^\x20-\x7e\n]/g, '?');
 }
 
-export function printStatus(app: App, id: string): void {
-  const { store, artifacts } = app.deps;
-  const a = store.getAssessment(id);
-  const b = store.getBusiness(a.business_id);
-  const latest = loadLatestVersion(app.deps, id);
+/** Artifacts live in the database; the CLI copies one to <data>/files/<logical path> so it can be opened locally. */
+export async function localCopy(app: App, logicalPath: string): Promise<string> {
+  const dir = new LocalCopyDir(join(app.config.dataDir ?? join(app.rootDir, 'data'), 'files'));
+  return dir.write(logicalPath, await app.deps.artifacts.read(logicalPath));
+}
+
+export async function printStatus(app: App, id: string): Promise<void> {
+  const { store } = app.deps;
+  const a = await store.getAssessment(id);
+  const b = await store.getBusiness(a.business_id);
+  const latest = await loadLatestVersion(app.deps, id);
   console.log(`Assessment ${a.id} - ${ascii(b.name)} (${b.canonical_domain}, ${ascii(b.location)})${a.synthetic ? ' [SYNTHETIC FIXTURE]' : ''}`);
   console.log(`  State: ${a.state}   Identity: ${b.entity_status}   Fixture: ${a.fixture_case_id ?? '-'}`);
   if (a.failure_reason) console.log(wrap(`Reason: ${ascii(a.failure_reason)}`, 2));
   if (a.state === 'identity_ambiguous') {
     console.log('  Identity candidates (choose one with "identity resolve"):');
-    for (const c of store.listCandidates(id)) {
+    for (const c of await store.listCandidates(id)) {
       const r = JSON.parse(c.record_json) as { name: string; domain: string; location: string; phone: string | null };
       console.log(`    ${c.id}  ${ascii(r.name)} | ${r.domain} | ${ascii(r.location)} | phone ${r.phone ?? '-'}  (${c.reason})`);
     }
   }
   if (latest) {
     console.log(`  Report: version ${latest.version}, hash ${latest.hash.slice(0, 16)}...  outcome: ${latest.content.outcome.disposition} (set by ${latest.content.outcome.setBy})`);
-    const st = approvalStatus(app.deps, id);
+    const st = await approvalStatus(app.deps, id);
     console.log(`  Approval: ${st.valid ? `VALID for version ${st.approval!.report_version} by ${st.approval!.reviewer}` : st.approval ? 'INVALID (see review show)' : 'none'}`);
   }
-  const exports = store.listExports(id);
+  const exports = await store.listExports(id);
   const lastDraft = [...exports].reverse().find((e) => e.kind === 'draft');
-  if (lastDraft) console.log(`  Internal draft HTML: ${artifacts.display(lastDraft.html_path)}\n  Internal draft JSON: ${artifacts.display(lastDraft.json_path)}`);
+  if (lastDraft) console.log(`  Internal draft HTML: ${await localCopy(app, lastDraft.html_path)}\n  Internal draft JSON: ${await localCopy(app, lastDraft.json_path)}`);
   // Recomputed now; also deletes client/CURRENT.json if the approval stopped being valid (e.g. evidence expired).
-  const designation = refreshCurrentDesignation(app.deps, id);
+  const designation = await refreshCurrentDesignation(app.deps, id);
   if (designation.current) {
     const c = designation.current;
-    console.log(`  CURRENT approved report: version ${c.version} -> ${artifacts.display(c.export.html_path)} (valid until ${c.validUntil ?? '-'}; ${artifacts.display(designation.path)})`);
+    console.log(`  CURRENT approved report: version ${c.version} -> ${await localCopy(app, c.export.html_path)} (valid until ${c.validUntil ?? '-'}; ${await localCopy(app, designation.path)})`);
   } else {
     console.log(`  CURRENT approved report: none${designation.removed ? ' (designation removed just now)' : ''}`);
   }
   const historical = [...new Set(exports.filter((e) => e.kind === 'approved' && e.report_version !== designation.current?.version).map((e) => e.report_version))];
   if (historical.length) console.log(`  Historical approved exports (immutable, NOT current): version ${historical.join(', ')}`);
-  const usage = store.getUsage(id);
+  const usage = await store.getUsage(id);
   if (usage) {
     console.log(
-      `  Usage: ${usage.provider_calls} provider call(s), ${usage.model_requests} model call(s) (stub; tokens estimated), est. cost $${Number(usage.estimated_cost_usd).toFixed(2)}, review ${usage.review_minutes ?? '-'} min`,
+      `  Usage: ${usage.provider_calls} provider call(s), ${usage.model_requests} model call(s)${a.source_mode === 'fixture' ? ' (stub; tokens estimated)' : ''}, est. cost $${Number(usage.estimated_cost_usd).toFixed(2)}, review ${usage.review_minutes ?? '-'} min`,
     );
   }
 }
@@ -70,9 +78,9 @@ function findingLine(f: { id: string; review: { decision: string } }, rest: stri
   return `  ${f.id.padEnd(4)} ${f.review.decision.padEnd(9)} ${rest}`;
 }
 
-export function printReview(app: App, id: string): void {
-  printStatus(app, id);
-  const latest = loadLatestVersion(app.deps, id);
+export async function printReview(app: App, id: string): Promise<void> {
+  await printStatus(app, id);
+  const latest = await loadLatestVersion(app.deps, id);
   if (!latest) {
     console.log('\nNo report version yet.');
     return;
@@ -103,7 +111,7 @@ export function printReview(app: App, id: string): void {
   console.log(`\nCritic (${c.reviewNotes.criticStatus}; agreement is not verification):`);
   for (const o of c.reviewNotes.criticObjections) console.log(wrap(`- ${o.targetId ?? o.targetKey} [${o.severity}] ${ascii(o.objection)}`, 2));
 
-  const { blockers } = approvalBlockers(app.deps, id);
+  const { blockers } = await approvalBlockers(app.deps, id);
   console.log(`\nApproval blockers for version ${latest.version}:`);
   if (blockers.length === 0) console.log('  none - this exact version can be approved.');
   for (const b of blockers) console.log(wrap(`- ${ascii(b)}`, 2));

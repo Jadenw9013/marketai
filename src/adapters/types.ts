@@ -17,7 +17,19 @@ export const ProviderErrorCodeSchema = z.enum([
   'server_error',
   'not_in_fixture',
   'oversized_response',
+  'unauthorized',
+  'quota_exceeded',
+  'blocked_url',
+  'cancelled',
 ]);
+
+/** Provider-reported usage for one call (credits or dollars), used to settle reservations. */
+export const ProviderUsageSchema = z
+  .strictObject({
+    credits: z.number().nonnegative().optional(),
+    costUsd: z.number().nonnegative().optional(),
+  })
+  .optional();
 
 export const WebsiteScrapeResultSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
@@ -37,6 +49,7 @@ export const WebsiteScrapeResultSchema = z.discriminatedUnion('outcome', [
     imageAlts: z.array(z.string().max(300)).max(100),
     sourceTimestamp: isoDate.nullable(),
     blockType: z.enum(['captcha', 'login_wall', 'bot_protection']).nullable(),
+    usage: ProviderUsageSchema,
   }),
   z.strictObject({
     outcome: z.literal('provider_error'),
@@ -44,6 +57,7 @@ export const WebsiteScrapeResultSchema = z.discriminatedUnion('outcome', [
     retrievedAt: isoDate,
     code: ProviderErrorCodeSchema,
     transient: z.boolean(),
+    usage: ProviderUsageSchema,
   }),
 ]);
 export type WebsiteScrapeResult = z.infer<typeof WebsiteScrapeResultSchema>;
@@ -54,6 +68,7 @@ export const PageSpeedResultSchema = z.discriminatedUnion('outcome', [
     taskId: z.string().max(120),
     retrievedAt: isoDate,
     data: PageSpeedDataSchema,
+    usage: ProviderUsageSchema,
   }),
   z.strictObject({
     outcome: z.literal('provider_error'),
@@ -61,6 +76,7 @@ export const PageSpeedResultSchema = z.discriminatedUnion('outcome', [
     retrievedAt: isoDate,
     code: ProviderErrorCodeSchema,
     transient: z.boolean(),
+    usage: ProviderUsageSchema,
   }),
 ]);
 export type PageSpeedResult = z.infer<typeof PageSpeedResultSchema>;
@@ -86,22 +102,37 @@ export const OperatorObservationInputSchema = z.strictObject({
 });
 export type OperatorObservationInput = z.infer<typeof OperatorObservationInputSchema>;
 
+export interface CallContext {
+  signal?: AbortSignal;
+}
+
+/** URLs on the target site proposed for scope confirmation (untrusted; validated by code). */
+export const SiteMapResultSchema = z.strictObject({
+  outcome: z.enum(['success', 'provider_error']),
+  urls: z.array(z.string().max(1000)).max(500),
+  detail: z.string().max(300).nullable(),
+  usage: ProviderUsageSchema,
+});
+export type SiteMapResult = z.infer<typeof SiteMapResultSchema>;
+
 export interface WebsiteAdapter {
   readonly sourceId: string;
   readonly mode: CollectionMode;
-  scrape(req: { url: string; device: 'mobile' | 'desktop' }): Promise<unknown>;
+  scrape(req: { url: string; device: 'mobile' | 'desktop' }, ctx?: CallContext): Promise<unknown>;
+  /** List URLs on the site (sitemap/links) to propose pages for scope confirmation. */
+  discover?(req: { domain: string; homepageUrl: string; limit: number }, ctx?: CallContext): Promise<unknown>;
 }
 
 export interface PageSpeedAdapter {
   readonly sourceId: string;
   readonly mode: CollectionMode;
-  run(req: { url: string; strategy: 'mobile' | 'desktop' }): Promise<unknown>;
+  run(req: { url: string; strategy: 'mobile' | 'desktop' }, ctx?: CallContext): Promise<unknown>;
 }
 
 export interface IdentityAdapter {
   readonly sourceId: string;
   readonly mode: CollectionMode;
-  lookup(req: { name: string; location: string; domain: string }): Promise<unknown>;
+  lookup(req: { name: string; location: string; domain: string }, ctx?: CallContext): Promise<unknown>;
 }
 
 export interface OperatorObservationSource {

@@ -1,3 +1,6 @@
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { assessFixture, openApp, resumeAssessment, type App } from '../app.js';
 import { GiError } from '../domain/errors.js';
@@ -6,9 +9,11 @@ import { DispositionSchema } from '../domain/schemas.js';
 import { cancelAssessment, operatorRejectIdentity, operatorResolveIdentity } from '../pipeline/run.js';
 import { APPROVAL_HASH_PREFIX_MIN, approve, exportApproved, verifyArtifact, writeDraftArtifacts } from '../reports/approval.js';
 import { applyReviewAction, parseValue, readPatchFile, validateChanges } from '../reports/review.js';
-import { CLI, printReview, printStatus, wrap } from './format.js';
+import { CLI, localCopy, printReview, printStatus, wrap } from './format.js';
 
-const HELP = `Growth Intelligence - Milestone 1 (fixture mode only; no network, no API keys)
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+const HELP = `Growth Intelligence CLI (demo fixtures and local maintenance; live research runs from the web app)
 
 Usage: .\\gi <command> [options]   (PowerShell/cmd)   |   ./gi <command> [options]   (bash)
 
@@ -52,10 +57,10 @@ Approve and export
 
 Options: --reviewer defaults to $GI_REVIEWER or "operator". Data dir: $GI_DATA_DIR or ./data.`;
 
-function resolveAssessmentId(app: App, raw: string | undefined): string {
+async function resolveAssessmentId(app: App, raw: string | undefined): Promise<string> {
   if (!raw) throw new GiError('ARG_MISSING', 'An assessment id (or "latest") is required.');
   if (raw === 'latest') {
-    const first = app.deps.store.listAssessments()[0];
+    const first = (await app.deps.store.listAssessments())[0];
     if (!first) throw new GiError('NOT_FOUND', 'No assessments yet.');
     return first.id;
   }
@@ -99,9 +104,9 @@ function parse(
   };
 }
 
-function printDraftPaths(app: App, paths: { html: string; json: string }): void {
-  console.log(`  Draft HTML: ${app.deps.artifacts.display(paths.html)}`);
-  console.log(`  Draft JSON: ${app.deps.artifacts.display(paths.json)}`);
+async function printDraftPaths(app: App, paths: { html: string; json: string }): Promise<void> {
+  console.log(`  Draft HTML: ${await localCopy(app, paths.html)}`);
+  console.log(`  Draft JSON: ${await localCopy(app, paths.json)}`);
 }
 
 async function run(argv: string[]): Promise<number> {
@@ -110,7 +115,7 @@ async function run(argv: string[]): Promise<number> {
     console.log(HELP);
     return 0;
   }
-  const app = openApp();
+  const app = await openApp({ rootDir: ROOT });
   try {
     switch (cmd) {
       case 'fixtures': {
@@ -127,45 +132,45 @@ async function run(argv: string[]): Promise<number> {
         for (const fid of ids) {
           const { assessmentId, state } = await assessFixture(app, fid);
           console.log(`\n[${fid}] -> ${assessmentId} (${state})`);
-          printStatus(app, assessmentId);
+          await printStatus(app, assessmentId);
           if (state === 'needs_review') console.log(`  Next: ${CLI} review show ${assessmentId}`);
           if (state === 'identity_ambiguous') console.log(`  Next: ${CLI} identity resolve ${assessmentId} --candidate <cand_id> --note "<how you confirmed it>"`);
         }
         return 0;
       }
       case 'list': {
-        for (const a of app.deps.store.listAssessments()) {
-          const b = app.deps.store.getBusiness(a.business_id);
+        for (const a of await app.deps.store.listAssessments()) {
+          const b = await app.deps.store.getBusiness(a.business_id);
           console.log(`${a.id}  ${a.state.padEnd(18)} ${(a.fixture_case_id ?? '-').padEnd(30)} ${b.name}`);
         }
         return 0;
       }
       case 'status': {
-        printStatus(app, resolveAssessmentId(app, parse(rest, {}, 1).positionals[0]));
+        await printStatus(app, await resolveAssessmentId(app, parse(rest, {}, 1).positionals[0]));
         return 0;
       }
       case 'resume': {
-        const id = resolveAssessmentId(app, parse(rest, {}, 1).positionals[0]);
+        const id = await resolveAssessmentId(app, parse(rest, {}, 1).positionals[0]);
         const state = await resumeAssessment(app, id);
         console.log(`Assessment ${id} is now ${state}.`);
-        printStatus(app, id);
+        await printStatus(app, id);
         return 0;
       }
       case 'identity': {
         const [sub, ...args] = rest;
         const { values, positionals } = parse(args, { candidate: { type: 'string' }, note: { type: 'string' } }, 1);
-        const id = resolveAssessmentId(app, positionals[0]);
+        const id = await resolveAssessmentId(app, positionals[0]);
         const reviewer = reviewerOf(values.str('reviewer'));
         if (sub === 'resolve') {
           if (!values.str('candidate')) throw new GiError('ARG_MISSING', '--candidate <cand_id> is required.');
-          operatorResolveIdentity(app.deps, id, values.str('candidate')!, values.str('note') ?? '', reviewer);
+          await operatorResolveIdentity(app.deps, id, values.str('candidate')!, values.str('note') ?? '', reviewer);
           const state = await resumeAssessment(app, id);
           console.log(`Identity confirmed by ${reviewer}; pipeline resumed -> ${state}.`);
-          printStatus(app, id);
+          await printStatus(app, id);
           return 0;
         }
         if (sub === 'reject') {
-          operatorRejectIdentity(app.deps, id, values.str('note') ?? '', reviewer);
+          await operatorRejectIdentity(app.deps, id, values.str('note') ?? '', reviewer);
           console.log(`Assessment ${id} blocked: identity rejected.`);
           return 0;
         }
@@ -180,23 +185,23 @@ async function run(argv: string[]): Promise<number> {
           { reason: { type: 'string' }, set: { type: 'string', multiple: true }, patch: { type: 'string' }, disposition: { type: 'string' }, rationale: { type: 'string' } },
           maxPos,
         );
-        const id = resolveAssessmentId(app, positionals[0]);
+        const id = await resolveAssessmentId(app, positionals[0]);
         const reviewer = reviewerOf(values.str('reviewer'));
         if (sub === 'show') {
-          printReview(app, id);
+          await printReview(app, id);
           return 0;
         }
         let result;
         switch (sub) {
           case 'accept':
-            result = applyReviewAction(app.deps, id, { type: 'accept', findingIds: positionals.slice(1), reason: values.str('reason') ?? null }, reviewer);
+            result = await applyReviewAction(app.deps, id, { type: 'accept', findingIds: positionals.slice(1), reason: values.str('reason') ?? null }, reviewer);
             break;
           case 'accept-pending':
-            result = applyReviewAction(app.deps, id, { type: 'accept_pending', reason: values.str('reason') ?? '' }, reviewer);
+            result = await applyReviewAction(app.deps, id, { type: 'accept_pending', reason: values.str('reason') ?? '' }, reviewer);
             for (const sk of result.skipped) console.log(`  Left pending (fails validation): ${sk.findingId} - ${sk.issues.join('; ')}`);
             break;
           case 'reject':
-            result = applyReviewAction(app.deps, id, { type: 'reject', findingIds: positionals.slice(1), reason: values.str('reason') ?? '' }, reviewer);
+            result = await applyReviewAction(app.deps, id, { type: 'reject', findingIds: positionals.slice(1), reason: values.str('reason') ?? '' }, reviewer);
             break;
           case 'edit': {
             const findingId = positionals[1];
@@ -213,7 +218,7 @@ async function run(argv: string[]): Promise<number> {
                     return [s.slice(0, eq), parseValue(s.slice(0, eq), s.slice(eq + 1))];
                   }),
                 );
-            result = applyReviewAction(app.deps, id, { type: 'edit', findingId, changes, reason: values.str('reason') ?? '' }, reviewer);
+            result = await applyReviewAction(app.deps, id, { type: 'edit', findingId, changes, reason: values.str('reason') ?? '' }, reviewer);
             // Echo exactly what was stored so shell-mangled values are noticed before approval.
             for (const [field, value] of Object.entries(validateChanges(findingId, changes))) console.log(`  ${findingId}.${field} = ${JSON.stringify(value)}`);
             if (result.reopened.length) console.log(`  Returned to pending for re-review (they rely on ${findingId}): ${result.reopened.join(', ')}`);
@@ -222,7 +227,7 @@ async function run(argv: string[]): Promise<number> {
           case 'outcome': {
             const disposition = DispositionSchema.safeParse(values.str('disposition'));
             if (!disposition.success) throw new GiError('ARG_INVALID', '--disposition must be opportunities_proposed, no_action_justified, or insufficient_evidence.');
-            result = applyReviewAction(app.deps, id, { type: 'outcome', disposition: disposition.data, rationale: values.str('rationale') ?? '' }, reviewer);
+            result = await applyReviewAction(app.deps, id, { type: 'outcome', disposition: disposition.data, rationale: values.str('rationale') ?? '' }, reviewer);
             break;
           }
           default:
@@ -230,7 +235,7 @@ async function run(argv: string[]): Promise<number> {
         }
         console.log(`Recorded. Report is now version ${result.version} (hash ${result.hash.slice(0, 16)}).`);
         if (result.invalidatedApproval) console.log('  The previous approval no longer applies; the assessment is back in needs_review. The current-report designation was removed.');
-        printDraftPaths(app, result.draft);
+        await printDraftPaths(app, result.draft);
         return 0;
       }
       case 'approve': {
@@ -239,38 +244,46 @@ async function run(argv: string[]): Promise<number> {
           { version: { type: 'string' }, hash: { type: 'string' }, 'review-minutes': { type: 'string' }, note: { type: 'string' } },
           1,
         );
-        const id = resolveAssessmentId(app, positionals[0]);
+        const id = await resolveAssessmentId(app, positionals[0]);
         const version = Number(values.str('version'));
         if (!Number.isInteger(version)) throw new GiError('ARG_MISSING', '--version <n> is required (see "review show").');
         if (!values.str('hash')) throw new GiError('ARG_MISSING', `--hash <${APPROVAL_HASH_PREFIX_MIN}+ hex chars> is required (see "review show").`);
         const minutes = values.str('review-minutes') !== undefined ? Number(values.str('review-minutes')) : null;
         if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0)) throw new GiError('ARG_INVALID', '--review-minutes must be a non-negative number.');
         const reviewer = reviewerOf(values.str('reviewer'));
-        const r = approve(app.deps, id, { version, hash: values.str('hash')!, reviewer, reviewMinutes: minutes, note: values.str('note') ?? null });
+        const r = await approve(app.deps, id, { version, hash: values.str('hash')!, reviewer, reviewMinutes: minutes, note: values.str('note') ?? null });
         console.log(`Approved version ${r.version} (hash ${r.hash.slice(0, 16)}) by ${reviewer}.`);
         console.log(`  Next: ${CLI} export ${id}`);
         return 0;
       }
       case 'export': {
         const { values, positionals } = parse(rest, { draft: { type: 'boolean' } }, 1);
-        const id = resolveAssessmentId(app, positionals[0]);
+        const id = await resolveAssessmentId(app, positionals[0]);
         if (values.bool('draft')) {
-          printDraftPaths(app, writeDraftArtifacts(app.deps, id));
+          await printDraftPaths(app, await writeDraftArtifacts(app.deps, id));
           return 0;
         }
-        const r = exportApproved(app.deps, id, reviewerOf(values.str('reviewer')));
-        const d = (p: string) => app.deps.artifacts.display(p);
-        console.log(`Exported approved version ${r.version} (local files only; nothing was sent or published).`);
-        console.log(`  Client report HTML:        ${d(r.clientHtml)}`);
-        console.log(`  Client report JSON:        ${d(r.clientJson)}`);
-        console.log(`  INTERNAL record (not for clients): ${d(r.record)}`);
-        console.log(`  Current designation:       ${r.current ? d(r.current) : '(not set)'}`);
+        const r = await exportApproved(app.deps, id, reviewerOf(values.str('reviewer')));
+        const d = (p: string) => localCopy(app, p);
+        console.log(`Exported approved version ${r.version} (stored in the database and copied locally; nothing was sent or published).`);
+        console.log(`  Client report HTML:        ${await d(r.clientHtml)}`);
+        console.log(`  Client report JSON:        ${await d(r.clientJson)}`);
+        console.log(`  INTERNAL record (not for clients): ${await d(r.record)}`);
+        console.log(`  Current designation:       ${r.current ? await d(r.current) : '(not set)'}`);
         return 0;
       }
       case 'verify': {
         const { positionals } = parse(rest, {}, 1);
         if (!positionals[0]) throw new GiError('ARG_MISSING', 'Give the path of a report file to check.');
-        const v = verifyArtifact(app.deps, positionals[0]);
+        let bytes: Buffer;
+        try {
+          const st = statSync(positionals[0]);
+          if (!st.isFile() || st.size > 50 * 1024 * 1024) throw new Error('bad');
+          bytes = readFileSync(positionals[0]);
+        } catch {
+          throw new GiError('NOT_FOUND', `Cannot read file (or too large): ${positionals[0]}`);
+        }
+        const v = await verifyArtifact(app.deps, bytes);
         console.log(`SHA-256: ${v.sha256}`);
         if (v.matches.length === 0) console.log('Not a recorded approved export.');
         for (const m of v.matches) console.log(`Matches: ${m.file} of ${m.assessmentId}, approved version ${m.version}, exported ${m.exportedAt}`);
@@ -282,8 +295,8 @@ async function run(argv: string[]): Promise<number> {
       }
       case 'cancel': {
         const { values, positionals } = parse(rest, { reason: { type: 'string' } }, 1);
-        const id = resolveAssessmentId(app, positionals[0]);
-        cancelAssessment(app.deps, id, values.str('reason') ?? '', reviewerOf(values.str('reviewer')));
+        const id = await resolveAssessmentId(app, positionals[0]);
+        await cancelAssessment(app.deps, id, values.str('reason') ?? '', reviewerOf(values.str('reviewer')));
         console.log(`Assessment ${id} cancelled.`);
         return 0;
       }
@@ -291,7 +304,7 @@ async function run(argv: string[]): Promise<number> {
         throw new GiError('UNKNOWN_COMMAND', `Unknown command "${cmd}". Run "help".`);
     }
   } finally {
-    app.close();
+    await app.close();
   }
 }
 

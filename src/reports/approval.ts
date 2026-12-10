@@ -1,4 +1,3 @@
-import { readFileSync, statSync } from 'node:fs';
 import { GiError } from '../domain/errors.js';
 import { ReportContentSchema, type ReportContent } from '../domain/schemas.js';
 import type { PipelineDeps } from '../pipeline/context.js';
@@ -27,18 +26,18 @@ export interface LoadedVersion {
   content: ReportContent;
 }
 
-export function loadLatestVersion(deps: PipelineDeps, assessmentId: string): LoadedVersion | null {
-  const row = deps.store.latestReportVersion(assessmentId);
+export async function loadLatestVersion(deps: PipelineDeps, assessmentId: string): Promise<LoadedVersion | null> {
+  const row = await deps.store.latestReportVersion(assessmentId);
   if (!row) return null;
   const content = ReportContentSchema.parse(JSON.parse(row.content_json));
   return { version: row.version, hash: row.content_hash, content };
 }
 
 /** Everything that must hold before a specific version may be approved or exported. */
-export function approvalBlockers(deps: PipelineDeps, assessmentId: string): { blockers: string[]; latest: LoadedVersion | null; expired: number } {
+export async function approvalBlockers(deps: PipelineDeps, assessmentId: string): Promise<{ blockers: string[]; latest: LoadedVersion | null; expired: number }> {
   const { store } = deps;
   const blockers: string[] = [];
-  const row = store.latestReportVersion(assessmentId);
+  const row = await store.latestReportVersion(assessmentId);
   if (!row) return { blockers: ['No report version exists.'], latest: null, expired: 0 };
   let raw: unknown;
   try {
@@ -54,7 +53,7 @@ export function approvalBlockers(deps: PipelineDeps, assessmentId: string): { bl
   if (content.version !== row.version || content.assessmentId !== assessmentId) blockers.push('Report version metadata is inconsistent.');
   if (content.analysisStatus !== 'complete') blockers.push('Analysis was unavailable for this run; a partial report cannot be approved.');
 
-  const business = store.getBusiness(store.getAssessment(assessmentId).business_id);
+  const business = await store.getBusiness((await store.getAssessment(assessmentId)).business_id);
   if (business.entity_status !== 'confirmed' && business.entity_status !== 'operator_confirmed') {
     blockers.push('Business identity is not confirmed.');
   }
@@ -63,9 +62,9 @@ export function approvalBlockers(deps: PipelineDeps, assessmentId: string): { bl
   if (content.outcome.setBy === 'system_fallback') blockers.push('The outcome was set by a system fallback; confirm or change it with "review outcome".');
   for (const i of validateReportContent(content)) blockers.push(`Validator ${i.code}${i.findingId ? ` on ${i.findingId}` : ''}: ${i.message}`);
 
-  const evidence = store.listEvidence(assessmentId);
+  const evidence = await store.listEvidence(assessmentId);
   if (computeEvidenceSetHash(evidence) !== content.evidenceSetHash) blockers.push('The evidence set changed after this report version was built.');
-  const manifest = store.latestManifest(assessmentId);
+  const manifest = await store.latestManifest(assessmentId);
   if (!manifest || manifest.hash !== content.scope.manifestHash || manifest.id !== content.scope.manifestId) {
     blockers.push('The manifest changed after this report version was built.');
   }
@@ -75,23 +74,23 @@ export function approvalBlockers(deps: PipelineDeps, assessmentId: string): { bl
   return { blockers, latest, expired };
 }
 
-export function approve(
+export async function approve(
   deps: PipelineDeps,
   assessmentId: string,
-  opts: { version: number; hash: string; reviewer: string; reviewMinutes: number | null; note: string | null },
-): { approvalId: string; version: number; hash: string } {
+  opts: { version: number; hash: string; reviewer: string; reviewerUserId?: string | null; reviewMinutes: number | null; note: string | null },
+): Promise<{ approvalId: string; version: number; hash: string }> {
   if (!opts.reviewer.trim()) throw new GiError('REVIEWER_REQUIRED', 'A reviewer name is required.');
   const h = opts.hash.trim().toLowerCase();
   if (!new RegExp(`^[a-f0-9]{${APPROVAL_HASH_PREFIX_MIN},64}$`).test(h)) {
     throw new GiError('HASH_MISMATCH', `Give the content hash shown by "review show" (at least ${APPROVAL_HASH_PREFIX_MIN} hex characters).`);
   }
-  // Checks and writes share one IMMEDIATE transaction: no edit can land between them.
-  return deps.store.writeTransaction(() => {
-    const assessment = deps.store.getAssessment(assessmentId);
+  // Checks and writes share one transaction holding the assessment row lock: no edit can land between them.
+  return deps.store.writeTransaction(assessmentId, async () => {
+    const assessment = await deps.store.getAssessment(assessmentId);
     if (assessment.state !== 'needs_review') {
       throw new GiError('NOT_REVIEWABLE', `Assessment is ${assessment.state}; only a report in needs_review can be approved.`);
     }
-    const { blockers, latest } = approvalBlockers(deps, assessmentId);
+    const { blockers, latest } = await approvalBlockers(deps, assessmentId);
     if (!latest) throw new GiError('NO_REPORT', 'No report version to approve.');
     if (opts.version !== latest.version) {
       throw new GiError('VERSION_MISMATCH', `You are approving version ${opts.version}, but the current version is ${latest.version}. Review the current version.`);
@@ -101,7 +100,7 @@ export function approve(
     }
     if (blockers.length > 0) throw new GiError('APPROVAL_BLOCKED', 'This version cannot be approved yet.', blockers);
 
-    const approvalId = deps.store.insertApproval({
+    const approvalId = await deps.store.insertApproval({
       assessmentId,
       version: latest.version,
       contentHash: latest.hash,
@@ -109,11 +108,12 @@ export function approve(
       manifestId: latest.content.scope.manifestId,
       manifestHash: latest.content.scope.manifestHash,
       reviewer: opts.reviewer,
+      reviewerUserId: opts.reviewerUserId ?? null,
       note: opts.note,
       reviewMinutes: opts.reviewMinutes,
     });
-    deps.store.transition(assessmentId, 'approved', { kind: 'operator', reviewer: opts.reviewer, command: 'approve' }, `Approved version ${latest.version} (${latest.hash.slice(0, 16)}).`);
-    if (opts.reviewMinutes !== null) deps.store.setReviewMinutes(assessmentId, opts.reviewMinutes);
+    await deps.store.transition(assessmentId, 'approved', { kind: 'operator', reviewer: opts.reviewer, command: 'approve' }, `Approved version ${latest.version} (${latest.hash.slice(0, 16)}).`);
+    if (opts.reviewMinutes !== null) await deps.store.setReviewMinutes(assessmentId, opts.reviewMinutes);
     return { approvalId, version: latest.version, hash: latest.hash };
   });
 }
@@ -127,10 +127,10 @@ export interface ApprovalStatus {
 }
 
 /** An approval is valid only for the exact current version, hash, evidence set, and manifest, with all invariants still holding. */
-export function approvalStatus(deps: PipelineDeps, assessmentId: string): ApprovalStatus {
-  const approval = deps.store.latestApproval(assessmentId) ?? null;
-  const state = deps.store.getAssessment(assessmentId).state;
-  const { blockers, latest, expired } = approvalBlockers(deps, assessmentId);
+export async function approvalStatus(deps: PipelineDeps, assessmentId: string): Promise<ApprovalStatus> {
+  const approval = (await deps.store.latestApproval(assessmentId)) ?? null;
+  const state = (await deps.store.getAssessment(assessmentId)).state;
+  const { blockers, latest, expired } = await approvalBlockers(deps, assessmentId);
   const reasons: string[] = [];
   if (!approval) reasons.push('No approval has been recorded.');
   else {
@@ -141,13 +141,9 @@ export function approvalStatus(deps: PipelineDeps, assessmentId: string): Approv
       } else if (approval.content_hash !== latest.hash) {
         reasons.push('The approved hash does not match the current content.');
       }
-      if (approval.evidence_set_hash === null || approval.manifest_hash === null) {
-        reasons.push('The approval predates evidence binding; approve the current version again.');
-      } else {
-        if (approval.evidence_set_hash !== latest.content.evidenceSetHash) reasons.push('The approval was granted against a different evidence set.');
-        if (approval.manifest_hash !== latest.content.scope.manifestHash || approval.manifest_id !== latest.content.scope.manifestId) {
-          reasons.push('The approval was granted against a different manifest.');
-        }
+      if (approval.evidence_set_hash !== latest.content.evidenceSetHash) reasons.push('The approval was granted against a different evidence set.');
+      if (approval.manifest_hash !== latest.content.scope.manifestHash || approval.manifest_id !== latest.content.scope.manifestId) {
+        reasons.push('The approval was granted against a different manifest.');
       }
     }
   }
@@ -160,8 +156,8 @@ export function approvalStatus(deps: PipelineDeps, assessmentId: string): Approv
 export const DRAFT_NOTICE =
   'INTERNAL DRAFT - not approved and not client-facing. Contains unreviewed findings, untrusted website excerpts (possibly including injected instructions), rejected model output, and review notes. Do not send. contentHash is sha256 over canonical JSON (sorted keys) of "content".';
 
-export function writeDraftArtifacts(deps: PipelineDeps, assessmentId: string): { html: string; json: string } {
-  const { blockers, latest } = approvalBlockers(deps, assessmentId);
+export async function writeDraftArtifacts(deps: PipelineDeps, assessmentId: string): Promise<{ html: string; json: string }> {
+  const { blockers, latest } = await approvalBlockers(deps, assessmentId);
   if (!latest) throw new GiError('NO_REPORT', 'No report version exists.');
   const htmlPath = deps.artifacts.reportPath(assessmentId, 'draft', latest.version, 'html');
   const jsonPath = deps.artifacts.reportPath(assessmentId, 'draft', latest.version, 'json');
@@ -180,9 +176,10 @@ export function writeDraftArtifacts(deps: PipelineDeps, assessmentId: string): {
     null,
     2,
   )}\n`;
-  deps.artifacts.write(htmlPath, htmlText);
-  deps.artifacts.write(jsonPath, jsonText);
-  deps.store.insertExport({
+  await deps.store.transaction(async () => {
+    await deps.artifacts.write(htmlPath, htmlText);
+    await deps.artifacts.write(jsonPath, jsonText);
+    await deps.store.insertExport({
     assessmentId,
     version: latest.version,
     contentHash: latest.hash,
@@ -191,6 +188,7 @@ export function writeDraftArtifacts(deps: PipelineDeps, assessmentId: string): {
     jsonPath,
     htmlSha256: sha256Hex(htmlText),
     jsonSha256: sha256Hex(jsonText),
+    });
   });
   return { html: htmlPath, json: jsonPath };
 }
@@ -208,9 +206,8 @@ export interface ApprovedExport {
   current: string | null;
 }
 
-function recordJson(deps: PipelineDeps, assessmentId: string, latest: LoadedVersion, approval: ApprovalRow, client: { html: string; htmlSha256: string; json: string; jsonSha256: string }): string {
-  const history = deps.store
-    .listReviewDecisions(assessmentId)
+async function recordJson(deps: PipelineDeps, assessmentId: string, latest: LoadedVersion, approval: ApprovalRow, client: { html: string; htmlSha256: string; json: string; jsonSha256: string }): Promise<string> {
+  const history = (await deps.store.listReviewDecisions(assessmentId))
     .filter((d) => d.report_version <= latest.version)
     .map((d) => ({ reportVersion: d.report_version, findingId: d.finding_id, decision: d.decision, reason: d.reason, reviewer: d.reviewer, at: d.at }));
   return `${JSON.stringify(
@@ -237,21 +234,21 @@ function recordJson(deps: PipelineDeps, assessmentId: string, latest: LoadedVers
       reviewHistory: history,
       content: latest.content,
       // Full stored evidence (report content carries at most 600-character excerpts).
-      evidenceRecords: deps.store.listEvidence(assessmentId),
+      evidenceRecords: await deps.store.listEvidence(assessmentId),
     },
     null,
     2,
   )}\n`;
 }
 
-export function exportApproved(deps: PipelineDeps, assessmentId: string, reviewer: string): ApprovedExport {
+export async function exportApproved(deps: PipelineDeps, assessmentId: string, reviewer: string, exportedBy: string | null = null): Promise<ApprovedExport> {
   type Outcome = { ok: true; value: Omit<ApprovedExport, 'current'> } | { ok: false; code: string; message: string; reasons: string[] };
-  const outcome = deps.store.writeTransaction((): Outcome => {
-    const assessment = deps.store.getAssessment(assessmentId);
-    const status = approvalStatus(deps, assessmentId);
+  const outcome = await deps.store.writeTransaction(assessmentId, async (): Promise<Outcome> => {
+    const assessment = await deps.store.getAssessment(assessmentId);
+    const status = await approvalStatus(deps, assessmentId);
     if (!status.valid || !status.latest || !status.approval) {
       if (status.expired > 0 && (assessment.state === 'approved' || assessment.state === 'needs_review' || assessment.state === 'exported')) {
-        deps.store.transition(assessmentId, 'stale', { kind: 'system', component: 'export' }, 'Evidence expired before export.');
+        await deps.store.transition(assessmentId, 'stale', { kind: 'system', component: 'export' }, 'Evidence expired before export.');
       }
       // Returned, not thrown, so the stale transition above commits.
       return { ok: false, code: 'APPROVAL_INVALID', message: 'No valid approval for the current report version; approved export refused.', reasons: status.reasons };
@@ -267,11 +264,12 @@ export function exportApproved(deps: PipelineDeps, assessmentId: string, reviewe
     const jsonPath = deps.artifacts.reportPath(assessmentId, 'client', latest.version, 'json');
     const recordPath = deps.artifacts.reportPath(assessmentId, 'record', latest.version, 'json');
     const clientRef = { html: `client/report-v${latest.version}.html`, htmlSha256: sha256Hex(htmlText), json: `client/report-v${latest.version}.json`, jsonSha256: sha256Hex(jsonText) };
-    const recordText = recordJson(deps, assessmentId, latest, approval, clientRef);
-    deps.artifacts.writeOnce(htmlPath, htmlText);
-    deps.artifacts.writeOnce(jsonPath, jsonText);
-    deps.artifacts.writeOnce(recordPath, recordText);
-    deps.store.insertExport({
+    const recordText = await recordJson(deps, assessmentId, latest, approval, clientRef);
+    // Same transaction as the export record: either all three immutable files and the record exist, or none.
+    await deps.artifacts.writeOnce(htmlPath, htmlText);
+    await deps.artifacts.writeOnce(jsonPath, jsonText);
+    await deps.artifacts.writeOnce(recordPath, recordText);
+    await deps.store.insertExport({
       assessmentId,
       version: latest.version,
       contentHash: latest.hash,
@@ -283,11 +281,12 @@ export function exportApproved(deps: PipelineDeps, assessmentId: string, reviewe
       htmlSha256: clientRef.htmlSha256,
       jsonSha256: clientRef.jsonSha256,
       recordSha256: sha256Hex(recordText),
+      exportedBy,
     });
-    deps.store.transition(assessmentId, 'exported', { kind: 'operator', reviewer, command: 'export' }, `Exported approved version ${latest.version}.`);
+    await deps.store.transition(assessmentId, 'exported', { kind: 'operator', reviewer, command: 'export' }, `Exported approved version ${latest.version}.`);
     return { ok: true, value: { version: latest.version, clientHtml: htmlPath, clientJson: jsonPath, record: recordPath } };
   });
-  const designation = refreshCurrentDesignation(deps, assessmentId);
+  const designation = await refreshCurrentDesignation(deps, assessmentId);
   if (!outcome.ok) throw new GiError(outcome.code, outcome.message, outcome.reasons);
   return { ...outcome.value, current: designation.current ? designation.path : null };
 }
@@ -313,11 +312,11 @@ export interface CurrentReportResult {
  * version has a valid approval, it was exported under that approval, and the
  * client files on disk still have the recorded SHA-256. Nothing else counts.
  */
-export function currentApprovedReport(deps: PipelineDeps, assessmentId: string): CurrentReportResult {
-  const status = approvalStatus(deps, assessmentId);
+export async function currentApprovedReport(deps: PipelineDeps, assessmentId: string): Promise<CurrentReportResult> {
+  const status = await approvalStatus(deps, assessmentId);
   if (!status.valid || !status.latest || !status.approval) return { current: null, reasons: status.reasons };
   const { latest, approval } = status;
-  const exp = [...deps.store.listExports(assessmentId)]
+  const exp = [...(await deps.store.listExports(assessmentId))]
     .reverse()
     .find((e) => e.kind === 'approved' && e.report_version === latest.version && e.content_hash === latest.hash && e.approval_id === approval.id);
   if (!exp) return { current: null, reasons: ['The approved version has not been exported yet.'] };
@@ -327,29 +326,29 @@ export function currentApprovedReport(deps: PipelineDeps, assessmentId: string):
   ] as const) {
     let actual: string | null = null;
     try {
-      actual = sha256Hex(deps.artifacts.read(path));
+      actual = sha256Hex(await deps.artifacts.read(path));
     } catch {
       actual = null;
     }
     if (!sha || actual !== sha) return { current: null, reasons: [`Exported file ${deps.artifacts.display(path)} is missing or was modified after export.`] };
   }
-  const expiries = deps.store.listEvidence(assessmentId).map((e) => e.expiresAt).sort();
+  const expiries = (await deps.store.listEvidence(assessmentId)).map((e) => e.expiresAt).sort();
   return { current: { export: exp, approval, version: latest.version, contentHash: latest.hash, validUntil: expiries[0] ?? null }, reasons: [] };
 }
 
 export const CURRENT_NOTICE =
-  'Designation of the current valid approved client report, maintained by the local Growth Intelligence store. It is rewritten on export and deleted whenever that approval stops being valid (any review change, cancellation, evidence expiry once a gi command observes it). Report files are immutable snapshots; copies made elsewhere are not tracked and cannot be revoked. Check any copy with "gi verify <file>".';
+  'Designation of the current valid approved client report, maintained by the Growth Intelligence store. It is rewritten on export and deleted whenever that approval stops being valid (any review change, cancellation, evidence expiry once a gi command observes it). Report files are immutable snapshots; copies made elsewhere are not tracked and cannot be revoked. Check any copy with "Verify a file" in the app or "gi verify <file>".';
 
 /**
  * Rewrite or delete client/CURRENT.json to match currentApprovedReport().
  * Runs under the write lock so a concurrent edit cannot interleave between
  * the validity check and the file update.
  */
-export function refreshCurrentDesignation(deps: PipelineDeps, assessmentId: string): { path: string; current: CurrentReport | null; removed: boolean } {
-  return deps.store.writeTransaction(() => {
+export async function refreshCurrentDesignation(deps: PipelineDeps, assessmentId: string): Promise<{ path: string; current: CurrentReport | null; removed: boolean }> {
+  return deps.store.writeTransaction(assessmentId, async () => {
     const path = deps.artifacts.currentPath(assessmentId);
-    const { current } = currentApprovedReport(deps, assessmentId);
-    if (!current) return { path, current: null, removed: deps.artifacts.remove(path) };
+    const { current } = await currentApprovedReport(deps, assessmentId);
+    if (!current) return { path, current: null, removed: await deps.artifacts.remove(path) };
     const designation = {
       designation: 'current_valid_approved_report',
       notice: CURRENT_NOTICE,
@@ -366,7 +365,7 @@ export function refreshCurrentDesignation(deps: PipelineDeps, assessmentId: stri
       exportedAt: current.export.exported_at,
       validUntil: current.validUntil,
     };
-    deps.artifacts.replace(path, `${JSON.stringify(designation, null, 2)}\n`);
+    await deps.artifacts.replace(path, `${JSON.stringify(designation, null, 2)}\n`);
     return { path, current, removed: false };
   });
 }
@@ -381,21 +380,18 @@ export interface VerifyResult {
   reasons: string[];
 }
 
-const VERIFY_MAX_BYTES = 50 * 1024 * 1024;
+export const VERIFY_MAX_BYTES = 50 * 1024 * 1024;
 
-/** Is this file (wherever it was copied) the current valid approved report? Read-only. */
-export function verifyArtifact(deps: PipelineDeps, filePath: string): VerifyResult {
-  let size: number;
-  try {
-    const st = statSync(filePath);
-    if (!st.isFile()) throw new Error('not a file');
-    size = st.size;
-  } catch {
-    throw new GiError('NOT_FOUND', `Cannot read file: ${filePath}`);
-  }
+/**
+ * Is this content (wherever it was copied) the current valid approved report?
+ * Read-only. When a workspace is given, only that workspace's exports are
+ * matched, so one account cannot learn about another's reports by hash.
+ */
+export async function verifyArtifact(deps: PipelineDeps, bytes: Buffer | string, workspaceId?: string): Promise<VerifyResult> {
+  const size = typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.length;
   if (size > VERIFY_MAX_BYTES) throw new GiError('ARG_INVALID', 'File is too large to be a report.');
-  const sha256 = sha256Hex(readFileSync(filePath));
-  const rows = deps.store.findExportsBySha256(sha256);
+  const sha256 = sha256Hex(bytes);
+  const rows = await deps.store.findExportsBySha256(sha256, workspaceId);
   const matches = rows.map((r) => ({
     assessmentId: r.assessment_id,
     version: r.report_version,
@@ -403,10 +399,10 @@ export function verifyArtifact(deps: PipelineDeps, filePath: string): VerifyResu
     exportedAt: r.exported_at,
   }));
   if (matches.length === 0) {
-    return { sha256, matches, isCurrent: false, current: null, reasons: ['These bytes do not match any approved export recorded in this data directory (drafts are never approved reports).'] };
+    return { sha256, matches, isCurrent: false, current: null, reasons: ['These bytes do not match any approved export recorded here (drafts are never approved reports).'] };
   }
   const assessmentId = matches[0]!.assessmentId;
-  const { current, reasons } = currentApprovedReport(deps, assessmentId);
+  const { current, reasons } = await currentApprovedReport(deps, assessmentId);
   const isCurrent = !!current && rows.some((r) => r.id === current.export.id) && matches[0]!.file !== 'internal record';
   const why = isCurrent
     ? []

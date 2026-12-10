@@ -1,14 +1,15 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { adaptersFor, PROJECT_ROOT } from '../src/app.js';
-import { AnthropicModelClient, createLiveAdapters, FirecrawlWebsiteAdapter, PageSpeedInsightsAdapter } from '../src/adapters/live/index.js';
+import { adaptersFor } from '../src/app.js';
+import { AnthropicModelClient, createLiveAdapters } from '../src/adapters/live/index.js';
 import { ModelRequestSchema } from '../src/analysis/model-types.js';
-import { BudgetLedger } from '../src/policy/budget.js';
 import { decideSource, loadSourcePolicies } from '../src/policy/source-policy.js';
-import { forbidNetwork, tempApp } from './helpers.js';
+import { forbidNetwork, tempApp, TEST_CONFIG } from './helpers.js';
 
-const SRC = join(PROJECT_ROOT, 'src');
+const ROOT = process.cwd();
+
+const SRC = join(ROOT, 'src');
 
 function tsFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {
@@ -34,13 +35,13 @@ function reachable(entries: string[]): { files: Set<string>; bare: Map<string, s
     files.add(f);
     for (const spec of importsOf(f)) {
       if (spec.startsWith('.')) queue.push(resolve(dirname(f), spec.replace(/\.js$/, '.ts')));
-      else if (!bare.has(spec)) bare.set(spec, relative(PROJECT_ROOT, f));
+      else if (!bare.has(spec)) bare.set(spec, relative(ROOT, f));
     }
   }
   return { files, bare };
 }
 
-const IO_MODULES = /^(node:)?(fs|fs\/promises|http|https|http2|net|tls|dgram|dns|child_process|worker_threads|cluster|vm|inspector)$|^better-sqlite3$/;
+const IO_MODULES = /^(node:)?(fs|fs\/promises|http|https|http2|net|tls|dgram|dns|child_process|worker_threads|cluster|vm|inspector)$|^(better-sqlite3|pg|@electric-sql\/pglite|@anthropic-ai\/sdk|@supabase\/.*|next(\/.*)?)$/;
 
 describe('analyst and critic boundaries', () => {
   const analysisFiles = tsFiles(join(SRC, 'analysis'));
@@ -78,65 +79,50 @@ describe('analyst and critic boundaries', () => {
   });
 });
 
-describe('live mode is disabled', () => {
-  it('live adapters and the live model client throw without making requests', async () => {
+describe('live mode is gated', () => {
+  it('live adapters are refused without credentials, before any request', async () => {
     const net = forbidNetwork();
     try {
-      await expect(new FirecrawlWebsiteAdapter().scrape()).rejects.toMatchObject({ code: 'LIVE_ADAPTER_DISABLED' });
-      await expect(new PageSpeedInsightsAdapter().run()).rejects.toMatchObject({ code: 'LIVE_ADAPTER_DISABLED' });
-      await expect(
-        new AnthropicModelClient().complete({ role: 'analyst', attempt: 1, system: '', input: {}, responseFormat: 'json', maxOutputTokens: 1 }),
-      ).rejects.toMatchObject({ code: 'LIVE_ADAPTER_DISABLED' });
-      expect(() => createLiveAdapters()).toThrow(/Live mode is disabled/);
+      const policies = loadSourcePolicies(join(ROOT, 'config', 'source-policies.json'));
+      expect(() => createLiveAdapters(TEST_CONFIG, policies)).toThrow(expect.objectContaining({ code: 'CREDENTIALS_MISSING' }));
+      expect(() => new AnthropicModelClient({ apiKey: '', model: 'claude-opus-5-5', effort: 'high', timeoutMs: 1000, fallbacks: true })).toThrow(
+        expect.objectContaining({ code: 'CREDENTIALS_MISSING' }),
+      );
       expect(net.calls()).toBe(0);
     } finally {
       net.restore();
     }
   });
 
-  it('an assessment row marked live cannot obtain adapters', () => {
-    const ctx = tempApp();
+  it('an assessment row marked live cannot obtain adapters without configured credentials', async () => {
+    const ctx = await tempApp();
     try {
-      expect(() => adaptersFor(ctx.app, { source_mode: 'live', fixture_case_id: null } as never)).toThrow(/Live mode is disabled/);
+      expect(() => adaptersFor(ctx.app, { source_mode: 'live', fixture_case_id: null } as never)).toThrow(/not configured/);
     } finally {
-      ctx.cleanup();
+      await ctx.cleanup();
     }
   });
 
-  it('no live or model source is enabled, and unknown sources are refused', () => {
-    const file = loadSourcePolicies(join(PROJECT_ROOT, 'config', 'source-policies.json'));
-    for (const p of file.policies) {
-      if (p.kind !== 'fixture' && p.kind !== 'operator') expect(p.enabled, p.sourceId).toBe(false);
+  it('only reviewed live sources are enabled, and unknown or unreviewed sources are refused', () => {
+    const file = loadSourcePolicies(join(ROOT, 'config', 'source-policies.json'));
+    for (const id of ['firecrawl', 'pagespeed_insights', 'anthropic', 'dataforseo']) {
+      const d = decideSource(file, id);
+      expect(d.allowed, id).toBe(true);
+      expect(d.policy?.reviewDate, id).toBeTruthy();
+      expect(d.policy?.worstCaseUsdPerCall, id).not.toBeNull();
     }
-    for (const id of ['firecrawl', 'pagespeed_insights', 'anthropic', 'google_places', 'dataforseo', 'some_new_source']) {
-      expect(decideSource(file, id).allowed, id).toBe(false);
-    }
+    for (const id of ['google_places', 'some_new_source']) expect(decideSource(file, id).allowed, id).toBe(false);
     expect(decideSource(file, 'fixture_website').allowed).toBe(true);
-    // Even if someone flips "enabled", a live source without a reviewed price/terms stays refused.
-    const flipped = { ...file, policies: file.policies.map((p) => (p.sourceId === 'firecrawl' ? { ...p, enabled: true } : p)) };
-    expect(decideSource(flipped, 'firecrawl').allowed).toBe(false);
+    // Flipping "enabled" on a source without a reviewed price/terms record still refuses it.
+    const flipped = { ...file, policies: file.policies.map((p) => (p.sourceId === 'google_places' ? { ...p, enabled: true } : p)) };
+    expect(decideSource(flipped, 'google_places').allowed).toBe(false);
   });
 
-  it('source code reads no credentials from the environment', () => {
-    const envReads = tsFiles(SRC).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/process\.env\.([A-Z_]+)/g)].map((m) => m[1]));
-    expect(new Set(envReads)).toEqual(new Set(['GI_DATA_DIR', 'GI_REVIEWER']));
-  });
-});
-
-describe('budget reservation', () => {
-  it('reserves before dispatch and refuses unknown prices or overruns', () => {
-    const b = new BudgetLedger(1);
-    const r = b.reserve('a', 0.6);
-    expect(() => b.reserve('b', 0.5)).toThrow(expect.objectContaining({ code: 'BUDGET_EXCEEDED' }));
-    expect(() => b.reserve('a', 0.1)).toThrow(expect.objectContaining({ code: 'DUPLICATE_RESERVATION' }));
-    expect(() => b.reserve('c', Number.NaN)).toThrow(expect.objectContaining({ code: 'PRICE_UNKNOWN' }));
-    b.settle(r, 0.2);
-    expect(b.spentUsd).toBeCloseTo(0.2);
-    expect(b.reservedUsd).toBe(0);
-    b.reserve('b', 0.5); // fits after settlement
-    const zero = new BudgetLedger(0);
-    expect(() => zero.reserve('x', 0)).not.toThrow(); // fixtures cost nothing
-    expect(() => zero.reserve('y', 0.0001)).toThrow(expect.objectContaining({ code: 'BUDGET_EXCEEDED' }));
+  it('credentials are read only by the config module', () => {
+    const offenders = tsFiles(SRC)
+      .filter((f) => !f.endsWith(join('config', 'env.ts')) && !f.endsWith(join('service', 'log.ts')))
+      .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/process\.env\.([A-Z_]+)|process\.env\[/g)].map((m) => `${relative(ROOT, f)}:${m[1] ?? '[dynamic]'}`));
+    expect(offenders.sort()).toEqual([`${join('src', 'app.ts')}:GI_ROOT`, `${join('src', 'cli', 'main.ts')}:GI_REVIEWER`].sort());
   });
 });
 

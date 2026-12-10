@@ -88,7 +88,12 @@ export function readPatchFile(path: string): Record<string, unknown> {
     throw new GiError('EDIT_INVALID', `Cannot read patch file: ${path}`);
   }
   if (size > PATCH_MAX_BYTES) throw new GiError('EDIT_INVALID', `Patch file is larger than ${PATCH_MAX_BYTES / 1024} KB.`);
-  const buf = readFileSync(path);
+  return parsePatchBuffer(readFileSync(path));
+}
+
+/** Strict decoding of a patch body (file upload or request body). */
+export function parsePatchBuffer(buf: Buffer): Record<string, unknown> {
+  if (buf.length > PATCH_MAX_BYTES) throw new GiError('EDIT_INVALID', `Patch is larger than ${PATCH_MAX_BYTES / 1024} KB.`);
   if ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)) {
     throw new GiError('EDIT_INVALID', 'Patch file is UTF-16. Save it as UTF-8 (Windows PowerShell 5.1: Set-Content -Encoding UTF8 or Out-File -Encoding utf8).');
   }
@@ -169,20 +174,26 @@ export function parseValue(field: string, raw: string): unknown {
  * assessment was approved or exported, the change returns it to needs_review:
  * the earlier approval no longer matches the current version or hash.
  */
-export function applyReviewAction(deps: PipelineDeps, assessmentId: string, action: ReviewAction, reviewer: string): ReviewResult {
+export async function applyReviewAction(
+  deps: PipelineDeps,
+  assessmentId: string,
+  action: ReviewAction,
+  reviewer: string,
+  reviewerUserId: string | null = null,
+): Promise<ReviewResult> {
   if (!reviewer.trim()) throw new GiError('REVIEWER_REQUIRED', 'A reviewer name is required.');
-  // Read, check, and write under one IMMEDIATE transaction (see Store.writeTransaction).
-  const result = deps.store.writeTransaction(() => applyLocked(deps, assessmentId, action, reviewer));
-  const draft = writeDraftArtifacts(deps, assessmentId);
+  // Read, check, and write in one transaction holding the assessment row lock (see Store.writeTransaction).
+  const result = await deps.store.writeTransaction(assessmentId, () => applyLocked(deps, assessmentId, action, reviewer, reviewerUserId));
+  const draft = await writeDraftArtifacts(deps, assessmentId);
   return { ...result, draft };
 }
 
-function applyLocked(deps: PipelineDeps, assessmentId: string, action: ReviewAction, reviewer: string): Omit<ReviewResult, 'draft'> {
-  const assessment = deps.store.getAssessment(assessmentId);
+async function applyLocked(deps: PipelineDeps, assessmentId: string, action: ReviewAction, reviewer: string, reviewerUserId: string | null): Promise<Omit<ReviewResult, 'draft'>> {
+  const assessment = await deps.store.getAssessment(assessmentId);
   if (!REVIEWABLE_STATES.has(assessment.state)) {
     throw new GiError('NOT_REVIEWABLE', `Assessment is ${assessment.state}; review actions need needs_review, approved, or exported.`);
   }
-  const latest = loadLatestVersion(deps, assessmentId);
+  const latest = await loadLatestVersion(deps, assessmentId);
   if (!latest) throw new GiError('NO_REPORT', 'No report version exists.');
   const at = deps.now().toISOString();
   const next: ReportContent = structuredClone(latest.content);
@@ -291,17 +302,17 @@ function applyLocked(deps: PipelineDeps, assessmentId: string, action: ReviewAct
 
   const hash = contentHash(content);
   const invalidatedApproval = assessment.state === 'approved' || assessment.state === 'exported';
-  deps.store.insertReportVersion(content, hash);
+  await deps.store.insertReportVersion(content, hash);
   for (const d of decisions) {
-    deps.store.insertReviewDecision({ assessmentId, version: content.version, findingId: d.findingId, decision: d.decision, reason: d.reason, edits: d.edits, reviewer });
+    await deps.store.insertReviewDecision({ assessmentId, version: content.version, findingId: d.findingId, decision: d.decision, reason: d.reason, edits: d.edits, reviewer, reviewerUserId });
   }
-  deps.store.transition(
+  await deps.store.transition(
     assessmentId,
     'needs_review',
     { kind: 'operator', reviewer, command: `review-${action.type}` },
     invalidatedApproval ? `${changeReason} Prior approval invalidated.` : changeReason,
   );
   // Same lock: the current-report designation disappears with the approval.
-  refreshCurrentDesignation(deps, assessmentId);
+  await refreshCurrentDesignation(deps, assessmentId);
   return { version: content.version, hash, invalidatedApproval, reopened, skipped };
 }

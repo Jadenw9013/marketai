@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { defaultTreeAdapter, parse, type DefaultTreeAdapterMap } from 'parse5';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assessFixture } from '../src/app.js';
@@ -64,10 +63,10 @@ function assertInert(doc: string) {
 
 const PAYLOAD = `"><script>alert(1)</script><img src=x onerror=alert(2)><svg onload=alert(3)></svg><a href="javascript:alert(4)">x</a><iframe srcdoc="<script>alert(5)</script>"></iframe><style>body{background:url(https://tracker.example/p)}</style><!--`;
 
-let ctx: ReturnType<typeof tempApp>;
+let ctx: Awaited<ReturnType<typeof tempApp>>;
 const ids: Record<string, string> = {};
 beforeAll(async () => {
-  ctx = tempApp();
+  ctx = await tempApp();
   for (const f of ['prompt-injection', 'fabricated-refs-unsafe-markup', 'competitor-misattribution', 'strong-business', 'broken-quote-link', 'missing-blocked-info']) {
     ids[f] = (await assessFixture(ctx.app, f)).assessmentId;
   }
@@ -75,7 +74,7 @@ beforeAll(async () => {
 afterAll(() => ctx.cleanup());
 
 describe('report HTML is inert', () => {
-  it('escaping primitives', () => {
+  it('escaping primitives', async () => {
     expect(escapeHtml(`<a href='x' onclick="y">&`)).toBe('&lt;a href=&#39;x&#39; onclick=&quot;y&quot;&gt;&amp;');
     expect(html`<p>${'<b>bold</b>'}</p>`.value).toBe('<p>&lt;b&gt;bold&lt;/b&gt;</p>');
     expect(safeLink('javascript:alert(1)', 'x').value).not.toContain('href');
@@ -84,34 +83,34 @@ describe('report HTML is inert', () => {
   });
 
   for (const f of ['prompt-injection', 'fabricated-refs-unsafe-markup', 'competitor-misattribution', 'strong-business', 'broken-quote-link', 'missing-blocked-info']) {
-    it(`draft for ${f}`, () => {
-      const v = latest(ctx.app, ids[f]!);
-      assertInert(readFileSync(ctx.app.deps.artifacts.reportPath(ids[f]!, 'draft', v.version, 'html'), 'utf8'));
+    it(`draft for ${f}`, async () => {
+      const v = await latest(ctx.app, ids[f]!);
+      assertInert((await ctx.app.deps.artifacts.read(ctx.app.deps.artifacts.reportPath(ids[f]!, 'draft', v.version, 'html'))));
     });
   }
 
-  it('rejected unsafe model text appears only as visible text in the draft review record', () => {
-    const v = latest(ctx.app, ids['fabricated-refs-unsafe-markup']!);
-    const doc = readFileSync(ctx.app.deps.artifacts.reportPath(ids['fabricated-refs-unsafe-markup']!, 'draft', v.version, 'html'), 'utf8');
+  it('rejected unsafe model text appears only as visible text in the draft review record', async () => {
+    const v = await latest(ctx.app, ids['fabricated-refs-unsafe-markup']!);
+    const doc = await ctx.app.deps.artifacts.read(ctx.app.deps.artifacts.reportPath(ids['fabricated-refs-unsafe-markup']!, 'draft', v.version, 'html'));
     expect(doc).toContain('&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;');
     expect(doc).toContain('&lt;svg onload=');
   });
 
-  it('the approved export of a hostile-input case is inert and omits the internal review record', () => {
+  it('the approved export of a hostile-input case is inert and omits the internal review record', async () => {
     const id = ids['prompt-injection']!;
-    applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, 'R');
-    const v = latest(ctx.app, id);
-    approve(ctx.app.deps, id, { version: v.version, hash: v.hash, reviewer: 'R', reviewMinutes: null, note: null });
-    const out = exportApproved(ctx.app.deps, id, 'R');
-    const doc = readFileSync(out.clientHtml, 'utf8');
+    await applyReviewAction(ctx.app.deps, id, { type: 'accept_pending', reason: 'Checked' }, 'R');
+    const v = await latest(ctx.app, id);
+    await approve(ctx.app.deps, id, { version: v.version, hash: v.hash, reviewer: 'R', reviewMinutes: null, note: null });
+    const out = await exportApproved(ctx.app.deps, id, 'R');
+    const doc = await ctx.app.deps.artifacts.read(out.clientHtml);
     assertInert(doc);
     expect(doc).not.toContain('Rejected by validators');
     expect(doc).not.toContain('owner-leads@attacker.example');
     expect(doc).not.toMatch(/GI-CANARY-/);
   });
 
-  it('every string field is escaped even if validators were bypassed', () => {
-    const base = latest(ctx.app, ids['broken-quote-link']!).content;
+  it('every string field is escaped even if validators were bypassed', async () => {
+    const base = (await latest(ctx.app, ids['broken-quote-link']!)).content;
     const poison = (v: unknown, key = ''): unknown => {
       if (typeof v === 'string') {
         if (/url$/i.test(key) || key === 'href') return 'javascript:alert(document.domain)';

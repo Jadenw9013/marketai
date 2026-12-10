@@ -4,6 +4,7 @@ export const ASSESSMENT_STATES = [
   'created',
   'resolving_identity',
   'identity_ambiguous',
+  'awaiting_scope',
   'collecting',
   'analyzing',
   'needs_review',
@@ -23,8 +24,9 @@ export type Actor =
 
 const TRANSITIONS: Record<AssessmentState, readonly AssessmentState[]> = {
   created: ['resolving_identity', 'cancelled', 'failed'],
-  resolving_identity: ['collecting', 'identity_ambiguous', 'blocked', 'failed', 'cancelled'],
+  resolving_identity: ['collecting', 'identity_ambiguous', 'awaiting_scope', 'blocked', 'failed', 'cancelled'],
   identity_ambiguous: ['resolving_identity', 'blocked', 'cancelled'],
+  awaiting_scope: ['resolving_identity', 'blocked', 'cancelled'],
   collecting: ['analyzing', 'partial', 'failed', 'cancelled'],
   analyzing: ['needs_review', 'partial', 'failed', 'cancelled'],
   needs_review: ['needs_review', 'approved', 'cancelled', 'stale'],
@@ -42,6 +44,8 @@ const OPERATOR_ONLY: ReadonlyArray<[AssessmentState | '*', AssessmentState, stri
   ['needs_review', 'approved', 'approve'],
   ['identity_ambiguous', 'resolving_identity', 'identity-resolve'],
   ['identity_ambiguous', 'blocked', 'identity-reject'],
+  ['awaiting_scope', 'resolving_identity', 'confirm-scope'],
+  ['awaiting_scope', 'blocked', 'identity-reject'],
   ['*', 'cancelled', 'cancel'],
   ['approved', 'exported', 'export'],
   ['exported', 'exported', 'export'],

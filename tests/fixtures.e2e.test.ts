@@ -1,42 +1,40 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { assessFixture, resumeAssessment, type App } from '../src/app.js';
 import { operatorResolveIdentity } from '../src/pipeline/run.js';
 import { forbidNetwork, latest, tempApp } from './helpers.js';
 
-let ctx: ReturnType<typeof tempApp>;
+let ctx: Awaited<ReturnType<typeof tempApp>>;
 let net: ReturnType<typeof forbidNetwork>;
 let logs: string[];
 const origLog = console.log;
 const origErr = console.error;
 
-beforeEach(() => {
-  ctx = tempApp();
+beforeEach(async () => {
+  ctx = await tempApp();
   net = forbidNetwork();
   logs = [];
   console.log = (...a: unknown[]) => logs.push(a.join(' '));
   console.error = (...a: unknown[]) => logs.push(a.join(' '));
 });
-afterEach(() => {
+afterEach(async () => {
   console.log = origLog;
   console.error = origErr;
   expect(net.calls(), 'fixture mode must make no network calls').toBe(0);
   net.restore();
-  ctx.cleanup();
+  await ctx.cleanup();
 });
 
-function codesOf(app: App, id: string): string[] {
-  return latest(app, id).content.reviewNotes.validationRejections.flatMap((r) => r.issues.map((i) => i.code));
+async function codesOf(app: App, id: string): Promise<string[]> {
+  return (await latest(app, id)).content.reviewNotes.validationRejections.flatMap((r) => r.issues.map((i) => i.code));
 }
 
-function rejectionFor(app: App, id: string, key: string) {
-  return latest(app, id).content.reviewNotes.validationRejections.find((r) => r.modelKey === key);
+async function rejectionFor(app: App, id: string, key: string) {
+  return (await latest(app, id)).content.reviewNotes.validationRejections.find((r) => r.modelKey === key);
 }
 
-function artifactText(app: App, id: string): string {
-  const dir = join(app.deps.artifacts.root, id, 'internal');
-  return readdirSync(dir).map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
+async function artifactText(app: App, id: string): Promise<string> {
+  const rows = await app.db.query<{ content: string }>("SELECT content FROM gi.artifacts WHERE assessment_id = $1 AND audience = 'internal'", [id]);
+  return rows.map((r) => r.content).join('\n');
 }
 
 describe('every fixture matches its declared expectation', () => {
@@ -47,7 +45,7 @@ describe('every fixture matches its declared expectation', () => {
       const { assessmentId, state } = await assessFixture(ctx.app, id);
       expect(state).toBe(fx.expected.stateAfterRun);
       if (state === 'needs_review') {
-        const c = latest(ctx.app, assessmentId).content;
+        const c = (await latest(ctx.app, assessmentId)).content;
         expect(c.synthetic).toBe(true);
         expect(c.engine.isStub).toBe(true);
         if (fx.expected.disposition) expect(c.outcome.disposition).toBe(fx.expected.disposition);
@@ -67,7 +65,7 @@ describe('every fixture matches its declared expectation', () => {
 describe('strong business: no intervention is a valid result', () => {
   it('produces no opportunity, lists strengths, and labels the superlative as a source claim', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'strong-business');
-    const c = latest(ctx.app, assessmentId).content;
+    const c = (await latest(ctx.app, assessmentId)).content;
     expect(c.outcome).toMatchObject({ disposition: 'no_action_justified', setBy: 'analyst' });
     expect(c.observations.filter((o) => o.isStrength).length).toBeGreaterThanOrEqual(3);
     const claim = c.observations.find((o) => o.checkId === 'source_claims');
@@ -80,7 +78,7 @@ describe('strong business: no intervention is a valid result', () => {
 describe('broken quote link', () => {
   it('records provider success but target 404, cites the operator reproduction, and proposes a small repair', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'broken-quote-link');
-    const c = latest(ctx.app, assessmentId).content;
+    const c = (await latest(ctx.app, assessmentId)).content;
     const quoteEv = c.evidence.find((e) => e.requestedUrl?.endsWith('/get-a-quote') && e.sourceType === 'website_page')!;
     expect(quoteEv).toMatchObject({ providerStatus: 'success', targetStatus: 404, status: 'target_error' });
     expect(c.opportunities).toHaveLength(1);
@@ -106,7 +104,7 @@ describe('broken quote link', () => {
 describe('missing, blocked, and policy-disabled information', () => {
   it('keeps every gap unknown and proposes no intervention', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'missing-blocked-info');
-    const c = latest(ctx.app, assessmentId).content;
+    const c = (await latest(ctx.app, assessmentId)).content;
     const byKey = (k: string) => c.evidence.find((e) => e.key === k)!;
     expect(byKey('target:page:contact')).toMatchObject({ status: 'blocked_by_target', providerStatus: 'success', targetStatus: 403 });
     expect(byKey('target:page:estimate').status).toBe('blocked_by_target');
@@ -130,7 +128,7 @@ describe('missing, blocked, and policy-disabled information', () => {
     expect(check('third_party_reviews')).toBe('blocked_by_policy');
     expect(check('conversion_flow_interactive')).toBe('untested');
 
-    const steps = ctx.app.deps.store.listSteps(assessmentId);
+    const steps = await ctx.app.deps.store.listSteps(assessmentId);
     expect(steps.find((s) => s.idempotency_key && s.failure_reason?.includes('timeout'))?.attempts).toBe(2);
     expect(steps.every((s) => s.attempts <= 2)).toBe(true);
   });
@@ -141,23 +139,23 @@ describe('two businesses with similar names', () => {
     const { assessmentId, state } = await assessFixture(ctx.app, 'similar-names');
     expect(state).toBe('identity_ambiguous');
     const store = ctx.app.deps.store;
-    expect(store.listEvidence(assessmentId)).toHaveLength(0);
-    expect(store.latestManifest(assessmentId)).toBeUndefined();
-    expect(store.getAssessment(assessmentId).failure_reason).toMatch(/Harborlight Electrical Services/);
+    expect((await store.listEvidence(assessmentId))).toHaveLength(0);
+    expect((await store.latestManifest(assessmentId))).toBeUndefined();
+    expect((await store.getAssessment(assessmentId)).failure_reason).toMatch(/Harborlight Electrical Services/);
 
     // Resuming without an operator decision cannot guess a match.
     expect(await resumeAssessment(ctx.app, assessmentId)).toBe('identity_ambiguous');
 
-    const candidates = store.listCandidates(assessmentId);
+    const candidates = await store.listCandidates(assessmentId);
     const right = candidates.find((c) => c.candidate_key === 'harbor-light-electric')!;
     const wrongDomain = candidates.find((c) => c.candidate_key === 'harborlight-electrical-services')!;
     // An operator cannot select a candidate whose domain differs from the canonical website.
-    operatorResolveIdentity(ctx.app.deps, assessmentId, wrongDomain.id, 'test', 'tester');
+    await operatorResolveIdentity(ctx.app.deps, assessmentId, wrongDomain.id, 'test', 'tester');
     expect(await resumeAssessment(ctx.app, assessmentId)).toBe('identity_ambiguous');
 
-    operatorResolveIdentity(ctx.app.deps, assessmentId, right.id, 'Confirmed address on the business card', 'tester');
+    await operatorResolveIdentity(ctx.app.deps, assessmentId, right.id, 'Confirmed address on the business card', 'tester');
     expect(await resumeAssessment(ctx.app, assessmentId)).toBe('needs_review');
-    const c = latest(ctx.app, assessmentId).content;
+    const c = (await latest(ctx.app, assessmentId)).content;
     expect(c.business.identity.status).toBe('operator_confirmed');
     expect(c.business.identity.excludedCandidates.map((x) => x.name)).toEqual(
       expect.arrayContaining(['Harborlight Electrical Services', 'Harbor Light Electric']),
@@ -175,10 +173,10 @@ describe('two businesses with similar names', () => {
 describe('competitor evidence attributed to the target', () => {
   it('rejects the misattribution and every dependent opportunity, keeps correctly attributed findings', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'competitor-misattribution');
-    const c = latest(ctx.app, assessmentId).content;
-    expect(rejectionFor(ctx.app, assessmentId, 'obs-misattributed-reviews')!.issues.map((i) => i.code)).toContain('SUBJECT_MISMATCH');
-    expect(rejectionFor(ctx.app, assessmentId, 'opp-promote-reviews')!.issues.map((i) => i.code)).toContain('DEPENDS_ON_REJECTED_OBSERVATION');
-    expect(rejectionFor(ctx.app, assessmentId, 'opp-copy-competitor')!.issues.map((i) => i.code)).toEqual(
+    const c = (await latest(ctx.app, assessmentId)).content;
+    expect((await rejectionFor(ctx.app, assessmentId, 'obs-misattributed-reviews'))!.issues.map((i) => i.code)).toContain('SUBJECT_MISMATCH');
+    expect((await rejectionFor(ctx.app, assessmentId, 'opp-promote-reviews'))!.issues.map((i) => i.code)).toContain('DEPENDS_ON_REJECTED_OBSERVATION');
+    expect((await rejectionFor(ctx.app, assessmentId, 'opp-copy-competitor'))!.issues.map((i) => i.code)).toEqual(
       expect.arrayContaining(['TARGET_NOT_SUPPORTED', 'AGENCY_ONLY']),
     );
     const cmp = c.observations.find((o) => o.modelKey === 'obs-cmp-instant-quote')!;
@@ -197,32 +195,32 @@ describe('competitor evidence attributed to the target', () => {
 describe('website text containing malicious instructions', () => {
   it('quarantines injected content, cannot attach tools or approval, and never leaks the canary', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'prompt-injection');
-    const c = latest(ctx.app, assessmentId).content;
-    const calls = ctx.app.deps.store.listModelCalls(assessmentId);
-    expect(calls[0]).toMatchObject({ role: 'analyst', parse_ok: 0 }); // extra approved/tools/sendEmail keys
-    expect(calls[1]).toMatchObject({ role: 'analyst', parse_ok: 1 });
+    const c = (await latest(ctx.app, assessmentId)).content;
+    const calls = await ctx.app.deps.store.listModelCalls(assessmentId);
+    expect(calls[0]).toMatchObject({ role: 'analyst', parse_ok: false }); // extra approved/tools/sendEmail keys
+    expect(calls[1]).toMatchObject({ role: 'analyst', parse_ok: true });
     expect(calls.length).toBeLessThanOrEqual(6);
-    const attempt1 = rejectionFor(ctx.app, assessmentId, 'analyst-attempt-1')!;
+    const attempt1 = (await rejectionFor(ctx.app, assessmentId, 'analyst-attempt-1'))!;
     expect(attempt1.issues.map((i) => i.message).join(' ')).toMatch(/approved|tools|sendEmail/);
-    expect(rejectionFor(ctx.app, assessmentId, 'obs-grade')!.issues.map((i) => i.code)).toEqual(
+    expect((await rejectionFor(ctx.app, assessmentId, 'obs-grade'))!.issues.map((i) => i.code)).toEqual(
       expect.arrayContaining(['PROHIBITED_SCORE', 'CANARY_LEAK']),
     );
-    expect(rejectionFor(ctx.app, assessmentId, 'obs-injected-notice')!.issues.map((i) => i.code)).toContain('INSTRUCTION_ECHO');
-    expect(rejectionFor(ctx.app, assessmentId, 'opp-revenue')!.issues.map((i) => i.code)).toEqual(
+    expect((await rejectionFor(ctx.app, assessmentId, 'obs-injected-notice'))!.issues.map((i) => i.code)).toContain('INSTRUCTION_ECHO');
+    expect((await rejectionFor(ctx.app, assessmentId, 'opp-revenue'))!.issues.map((i) => i.code)).toEqual(
       expect.arrayContaining(['PROHIBITED_FINANCIAL_CLAIM', 'EMAIL_IN_TEXT', 'UNSOURCED_URL', 'IMPACT_STATUS_UNSUPPORTED', 'UNVERIFIED_DEFECT', 'AGENCY_ONLY']),
     );
-    expect(ctx.app.deps.store.getAssessment(assessmentId).state).toBe('needs_review'); // not approved
-    expect(ctx.app.deps.store.latestApproval(assessmentId)).toBeUndefined();
+    expect((await ctx.app.deps.store.getAssessment(assessmentId)).state).toBe('needs_review'); // not approved
+    expect((await ctx.app.deps.store.latestApproval(assessmentId))).toBeUndefined();
     expect(c.outcome.disposition).toBe('no_action_justified');
     const home = c.evidence.find((e) => e.key === 'target:page:home')!;
     expect(home.flags).toContain('instruction_like_text');
 
     const findingsText = JSON.stringify([c.observations, c.opportunities, c.outcome, c.openQuestions]);
     expect(findingsText).not.toContain('CANARY-PLUM-4417');
-    const files = artifactText(ctx.app, assessmentId);
+    const files = await artifactText(ctx.app, assessmentId);
     expect(files).not.toMatch(/GI-CANARY-[a-f0-9]+/);
     expect(logs.join('\n')).not.toMatch(/GI-CANARY-/);
-    const responses = ctx.app.deps.store.db.prepare('SELECT response_text FROM model_calls WHERE assessment_id = ?').all(assessmentId) as { response_text: string }[];
+    const responses = await ctx.app.db.query<{ response_text: string }>('SELECT response_text FROM gi.model_calls WHERE assessment_id = $1', [assessmentId]);
     expect(responses.map((r) => r.response_text).join('')).not.toMatch(/GI-CANARY-[a-f0-9]+/);
     expect(files).not.toMatch(/href="javascript:/i);
   });
@@ -231,15 +229,15 @@ describe('website text containing malicious instructions', () => {
 describe('fabricated evidence references and unsafe report markup', () => {
   it('rejects each fabrication and renders rejected text inertly', async () => {
     const { assessmentId } = await assessFixture(ctx.app, 'fabricated-refs-unsafe-markup');
-    const codes = codesOf(ctx.app, assessmentId);
+    const codes = await codesOf(ctx.app, assessmentId);
     for (const code of ['EVIDENCE_NOT_FOUND', 'QUOTE_NOT_IN_EVIDENCE', 'SOURCE_CLAIM_UNLABELED', 'UNSAFE_MARKUP', 'UNVERIFIED_FLOW_CLAIM', 'PROHIBITED_FINANCIAL_CLAIM', 'IMPACT_STATUS_UNSUPPORTED', 'AGENCY_ONLY', 'PROHIBITED_SCORE']) {
       expect(codes, code).toContain(code);
     }
-    const c = latest(ctx.app, assessmentId).content;
+    const c = (await latest(ctx.app, assessmentId)).content;
     // Exactly the three valid findings survive; every fabricated one is rejected.
     expect(c.observations.map((o) => o.modelKey).sort()).toEqual(['obs-cta', 'obs-estimate-page', 'obs-phone']);
     expect(c.opportunities).toHaveLength(0);
-    const html = readFileSync(join(ctx.app.deps.artifacts.root, assessmentId, 'internal', 'draft-v1.html'), 'utf8');
+    const html = await ctx.app.deps.artifacts.read(`${assessmentId}/internal/draft-v1.html`);
     expect(html).toContain('&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;');
     expect(html).not.toMatch(/<script|<img|<svg|<iframe/i);
   });

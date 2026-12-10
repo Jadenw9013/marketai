@@ -1,0 +1,37 @@
+{
+  "version": "2026-12-09.1",
+  "reviewedAt": "2026-12-09",
+  "currency": "USD",
+  "models": {
+    "claude-opus-5-5": {
+      "inputPerMTok": 4,
+      "outputPerMTok": 20,
+      "cacheReadPerMTok": 0.2,
+      "cacheWritePerMTok": 5,
+      "source": "Anthropic list price for Claude Opus 5.5 (claude-api skill model table, cached 2026-11-03). Cache-write price assumed 1.25x input for the 5-minute cache. Re-check https://platform.claude.com/docs/en/about-claude/pricing before changing."
+    },
+    "claude-sonnet-5-5": {
+      "inputPerMTok": 2,
+      "outputPerMTok": 10,
+      "cacheReadPerMTok": 0.1,
+      "cacheWritePerMTok": 2.5,
+      "source": "Anthropic list price for Claude Sonnet 5.5 (same source). Only used if GI_MODEL is set to this model."
+    }
+  },
+  "providers": {
+    "firecrawl": {
+      "usdPerCredit": 0,
+      "maxCreditsPerScrape": 5,
+      "maxCreditsPerMap": 1,
+      "note": "Free plan: 1,000 credits/month at no charge; a basic scrape is 1 credit, map is 1 credit. Credits are recorded as units. Set usdPerCredit to your plan's per-credit price if you move to a paid plan."
+    },
+    "pagespeed_insights": {
+      "usdPerCall": 0,
+      "note": "PageSpeed Insights API v5 is free; an API key raises the anonymous quota."
+    },
+    "dataforseo": {
+      "worstCaseUsdPerTask": 0.01,
+      "note": "Pay-as-you-go; the per-task price was NOT verified in this build. Reservation uses a conservative $0.01 per task; the cost field in each DataForSEO response settles the actual amount. Check https://dataforseo.com/pricing before enabling."
+    }
+  }
+}

@@ -22,6 +22,9 @@ export interface ModelCallRecord {
   inputTokens: number;
   outputTokens: number;
   estimated: boolean;
+  stopReason: string | null;
+  costUsd: number;
+  replayed: boolean;
 }
 
 export interface AnalysisLimits {
@@ -68,9 +71,12 @@ export async function runAnalysis(params: {
   ctx: ValidationContext;
   limits: AnalysisLimits;
   canary: string;
-  recordCall: (rec: ModelCallRecord) => void;
+  recordCall: (rec: ModelCallRecord) => void | Promise<void>;
+  /** Output token ceiling per call (includes adaptive thinking on live models). */
+  maxOutputTokens?: number;
 }): Promise<AnalysisResult> {
   const { client, input, ctx, limits, canary, recordCall } = params;
+  const maxOutputTokens = params.maxOutputTokens ?? 4000;
   let calls = 0;
   const outputRejections: Rejection[] = [];
 
@@ -82,11 +88,17 @@ export async function runAnalysis(params: {
       system,
       input: payload,
       responseFormat: 'json',
-      maxOutputTokens: 4000,
+      maxOutputTokens: maxOutputTokens,
     });
-    const response = await client.complete(request);
-    const parsed = parseJson(response.text, schema);
-    recordCall({
+    const response = await client.complete(request, { outputSchema: outputSchemaFor(role) });
+    const stop = response.stopReason ?? null;
+    const parsed: ReturnType<typeof parseJson<T>> =
+      stop === 'refusal'
+        ? { ok: false, issues: ['The model declined to answer (stop_reason refusal).'] }
+        : stop === 'max_tokens'
+          ? { ok: false, issues: ['The model ran out of output tokens before finishing (stop_reason max_tokens).'] }
+          : parseJson(response.text, schema);
+    await recordCall({
       role,
       attempt,
       modelId: response.modelId,
@@ -97,6 +109,9 @@ export async function runAnalysis(params: {
       inputTokens: response.usage.inputTokens,
       outputTokens: response.usage.outputTokens,
       estimated: response.usage.estimated,
+      stopReason: stop,
+      costUsd: response.costUsd ?? 0,
+      replayed: response.replayed ?? false,
     });
     return parsed;
   };
@@ -224,6 +239,17 @@ export function guardRevision(previous: ValidatedAnalysis, next: AnalystOutput):
     return true;
   });
   return { output: { ...next, observations, opportunities }, rejections };
+}
+
+const OUTPUT_SCHEMAS: Record<ModelRole, Record<string, unknown>> = {
+  analyst: z.toJSONSchema(AnalystOutputSchema) as Record<string, unknown>,
+  reviser: z.toJSONSchema(AnalystOutputSchema) as Record<string, unknown>,
+  critic: z.toJSONSchema(CriticOutputSchema) as Record<string, unknown>,
+};
+
+/** JSON Schema of the expected output for a role (used to constrain live decoding). */
+export function outputSchemaFor(role: ModelRole): Record<string, unknown> {
+  return OUTPUT_SCHEMAS[role];
 }
 
 function toOutput(v: ValidatedAnalysis): AnalystOutput {
