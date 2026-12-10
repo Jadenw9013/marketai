@@ -17,7 +17,7 @@ const ROLE_RULES: { role: PageRole; key: string; patterns: RegExp[] }[] = [
   { role: 'proof', key: 'about', patterns: [/about|team|credential|licens|why-us/i] },
 ];
 
-const ASSET = /\.(png|jpe?g|gif|svg|webp|pdf|zip|mp4|mp3|css|js|xml|txt|ico)$/i;
+export const ASSET = /\.(png|jpe?g|gif|svg|webp|pdf|zip|mp4|mp3|css|js|xml|txt|ico)$/i;
 
 export interface PageProposal {
   pages: PageSelection[];

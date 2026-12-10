@@ -7,7 +7,7 @@ import { z } from 'zod';
  * critic cannot fetch, run commands, send messages, or change approval state.
  */
 export const ModelRequestSchema = z.strictObject({
-  role: z.enum(['analyst', 'critic', 'reviser']),
+  role: z.enum(['analyst', 'critic', 'reviser', 'planner']),
   attempt: z.number().int().min(1).max(6),
   system: z.string().max(20_000),
   input: z.unknown(),

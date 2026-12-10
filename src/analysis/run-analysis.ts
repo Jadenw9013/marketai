@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   AnalystOutputSchema,
-  CriticOutputSchema,
+  CriticOutputSchema, PlannerOutputSchema,
   type AnalystOutput,
   type CriticObjection,
 } from '../domain/schemas.js';
@@ -245,6 +245,7 @@ const OUTPUT_SCHEMAS: Record<ModelRole, Record<string, unknown>> = {
   analyst: z.toJSONSchema(AnalystOutputSchema) as Record<string, unknown>,
   reviser: z.toJSONSchema(AnalystOutputSchema) as Record<string, unknown>,
   critic: z.toJSONSchema(CriticOutputSchema) as Record<string, unknown>,
+  planner: z.toJSONSchema(PlannerOutputSchema) as Record<string, unknown>,
 };
 
 /** JSON Schema of the expected output for a role (used to constrain live decoding). */

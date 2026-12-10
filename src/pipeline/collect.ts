@@ -60,30 +60,42 @@ export async function collectEvidence(params: {
   listing: IdentityCandidate | null;
   spend: SpendGuard;
   control: RunControl;
+  /**
+   * Validated follow-up pages (see follow-up.ts). When given, only these pages
+   * are collected, under keys `target:follow:<key>`, with a deadline that starts
+   * now rather than when the manifest was frozen.
+   */
+  followUpPages?: PageSelection[];
 }): Promise<CollectionOutcome> {
   const { deps, adapters, assessmentId, manifest, spend, control } = params;
   const { store, limits } = deps;
   // The collection deadline spans ticks: it starts when the manifest was frozen.
-  const startedAt = Date.parse(params.manifestCreatedAt);
+  const startedAt = params.followUpPages ? deps.now().getTime() : Date.parse(params.manifestCreatedAt);
   const T = manifest.target.businessId;
   const outcome: CollectionOutcome = { complete: true, yielded: false, cancelled: false, stopReason: null, providerCalls: 0, costUsd: 0 };
 
   const plan: PlanItem[] = [];
-  if (params.listing) plan.push({ kind: 'listing', key: 'target:identity:listing', subjectId: T, listing: params.listing });
-  for (const page of manifest.pages) {
-    plan.push({ kind: 'page', key: `target:page:${page.key}`, subjectId: T, role: 'target', page, device: manifest.sampling.device });
-  }
-  manifest.comparators.forEach((c, i) => {
-    for (const page of c.pages) {
-      plan.push({ kind: 'page', key: `cmp${i + 1}:page:${page.key}`, subjectId: c.businessId, role: 'declared_comparator', page, device: manifest.sampling.device });
+  if (params.followUpPages) {
+    for (const page of params.followUpPages) {
+      plan.push({ kind: 'page', key: `target:follow:${page.key}`, subjectId: T, role: 'target', page, device: manifest.sampling.device });
     }
-  });
-  for (const p of manifest.pagespeed) plan.push({ kind: 'pagespeed', key: `target:pagespeed:${p.strategy}`, subjectId: T, url: p.url, strategy: p.strategy });
-  for (const check of manifest.checks.filter((c) => c.requiresSource)) {
-    plan.push({ kind: 'policy', key: `target:policy:${check.id}`, subjectId: T, checkId: check.id, sourceId: check.requiresSource! });
+  } else {
+    if (params.listing) plan.push({ kind: 'listing', key: 'target:identity:listing', subjectId: T, listing: params.listing });
+    for (const page of manifest.pages) {
+      plan.push({ kind: 'page', key: `target:page:${page.key}`, subjectId: T, role: 'target', page, device: manifest.sampling.device });
+    }
+    manifest.comparators.forEach((c, i) => {
+      for (const page of c.pages) {
+        plan.push({ kind: 'page', key: `cmp${i + 1}:page:${page.key}`, subjectId: c.businessId, role: 'declared_comparator', page, device: manifest.sampling.device });
+      }
+    });
+    for (const p of manifest.pagespeed) plan.push({ kind: 'pagespeed', key: `target:pagespeed:${p.strategy}`, subjectId: T, url: p.url, strategy: p.strategy });
+    for (const check of manifest.checks.filter((c) => c.requiresSource)) {
+      plan.push({ kind: 'policy', key: `target:policy:${check.id}`, subjectId: T, checkId: check.id, sourceId: check.requiresSource! });
+    }
+    const operatorObs = OperatorObservationInputSchema.array().max(20).parse(await adapters.operator.list());
+    for (const obs of operatorObs) plan.push({ kind: 'operator', key: `target:operator:${obs.key}`, subjectId: T, obs });
   }
-  const operatorObs = OperatorObservationInputSchema.array().max(20).parse(await adapters.operator.list());
-  for (const obs of operatorObs) plan.push({ kind: 'operator', key: `target:operator:${obs.key}`, subjectId: T, obs });
 
   const base = (item: PlanItem, role: SubjectRole) => ({
     assessmentId,

@@ -113,7 +113,7 @@ export default async function Overview({ params, searchParams }: { params: Param
       {a.state === 'awaiting_scope' && proposal ? (
         <section aria-labelledby="scope-h">
           <h2 id="scope-h">Confirm the business and pages</h2>
-          <p>Nothing has been fetched from the business’s website yet. Research covers only what you confirm here; it cannot follow links beyond these pages.</p>
+          <p>Nothing has been fetched from the business’s website yet. Research covers the pages you confirm here. After they are collected, at most two more pages may be added, chosen only from links on those pages to the same website, when they could answer an open check. Each one is listed under Evidence and counts against the run limit.</p>
           {proposal.identity.reasons.length ? (
             <div className="notice warn">
               <p>{proposal.identity.reasons.join(' ')}</p>

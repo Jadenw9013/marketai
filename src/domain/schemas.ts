@@ -315,6 +315,26 @@ export const CriticOutputSchema = z.strictObject({
 });
 export type CriticOutput = z.infer<typeof CriticOutputSchema>;
 
+/**
+ * Follow-up research proposal. The planner can only name candidate links that
+ * code extracted from collected target pages (by id); it never supplies a URL.
+ * Code validates each request and caps how many are collected.
+ */
+export const PlannerOutputSchema = z.strictObject({
+  schemaVersion: z.literal('planner-output.v1'),
+  requests: z
+    .array(
+      z.strictObject({
+        candidateId: z.string().max(20),
+        checkId: z.string().max(60),
+        role: z.enum(['service', 'proof', 'contact', 'conversion']),
+        reason: shortText(300),
+      }),
+    )
+    .max(5),
+});
+export type PlannerOutput = z.infer<typeof PlannerOutputSchema>;
+
 // ---------------------------------------------------------------- report content
 
 export const ReviewDecisionSchema = z.enum(['pending', 'accepted', 'edited', 'rejected']);

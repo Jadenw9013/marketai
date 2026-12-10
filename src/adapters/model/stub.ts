@@ -27,6 +27,11 @@ export class StubModelClient implements ModelClient {
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
+    if (request.role === 'planner') {
+      // The stub never proposes follow-up research; fixture runs keep their fixed scope.
+      const text = JSON.stringify({ schemaVersion: 'planner-output.v1', requests: [] });
+      return { text, modelId: this.id, usage: { inputTokens: Math.ceil((request.system.length + JSON.stringify(request.input).length) / 4), outputTokens: Math.ceil(text.length / 4), estimated: true } };
+    }
     const slot = request.role === 'reviser' ? 'revision' : request.role;
     const scripted = this.script?.[slot];
     let text: string;

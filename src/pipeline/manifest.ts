@@ -3,6 +3,9 @@ import type { Journey, OperatorInput, PageSelection } from '../domain/schemas.js
 import { hashCanonical } from '../domain/hash.js';
 import type { Limits } from '../policy/limits.js';
 
+/** Ceiling on follow-up pages per assessment (see ManifestContent.followUp). */
+export const FOLLOW_UP_MAX_PAGES = 2;
+
 export interface ManifestComparator {
   businessId: string;
   name: string;
@@ -33,6 +36,12 @@ export interface ManifestContent {
   comparators: ManifestComparator[];
   checks: ManifestCheck[];
   pagespeed: { url: string; strategy: 'mobile' | 'desktop' }[];
+  /**
+   * Bounded follow-up research: after collection, up to `maxPages` more target
+   * pages may be collected, chosen only from same-domain links found on
+   * collected target pages. Absent on older manifests (no follow-up).
+   */
+  followUp?: { maxPages: number; source: 'links_on_collected_target_pages' };
   searchQueries: never[];
   sampling: { device: 'mobile' | 'desktop'; locale: string };
   limits: Limits;
@@ -85,6 +94,7 @@ export function buildManifest(params: {
     })),
     checks,
     pagespeed: [{ url: home.url, strategy: 'mobile' }],
+    followUp: { maxPages: params.collectionMode === 'live' ? FOLLOW_UP_MAX_PAGES : 0, source: 'links_on_collected_target_pages' },
     searchQueries: [],
     sampling: { device: 'mobile', locale: 'en-US' },
     limits: params.limits,

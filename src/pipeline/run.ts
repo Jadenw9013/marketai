@@ -1,3 +1,4 @@
+import { FOLLOW_UP_KEY_PREFIX, runFollowUp } from './follow-up.js';
 import { randomBytes } from 'node:crypto';
 import { buildAnalystInput } from '../analysis/input.js';
 import { runAnalysis, type AnalysisResult } from '../analysis/run-analysis.js';
@@ -396,6 +397,7 @@ function orderEvidence(evidence: EvidenceRecord[], m: ManifestContent): Evidence
   const rank = (e: EvidenceRecord): number => {
     if (e.sourceType === 'identity_listing') return 0;
     if (pageIndex.has(e.key)) return 1 + pageIndex.get(e.key)! / 100;
+    if (e.key.startsWith(FOLLOW_UP_KEY_PREFIX)) return 1.9;
     if (e.subjectRole === 'declared_comparator') return 2;
     if (e.sourceType === 'pagespeed') return 3;
     if (e.sourceType === 'policy_block') return 4;
@@ -411,9 +413,24 @@ async function stageAnalyze(deps: PipelineDeps, adapters: RunAdapters, assessmen
   const limits = JSON.parse(a.limits_json) as Limits;
   const manifest = await loadManifest(deps, assessmentId);
   const m = manifest.content;
-  const evidence = orderEvidence(await store.listEvidence(assessmentId), m);
   // Stable per assessment so an interrupted analysis resumes from recorded calls.
   const canary = a.run_secret;
+  // One bounded round of follow-up research before the analyst sees the evidence.
+  const fu = await runFollowUp({ deps, adapters, assessmentId, workspaceId: a.workspace_id, manifest: m, manifestCreatedAt: manifest.createdAt, evidence: await store.listEvidence(assessmentId), canary, spend, control });
+  if (fu.modelUsage.requests > 0 || (fu.collection && fu.collection.providerCalls > 0)) {
+    await store.upsertUsage(assessmentId, {
+      modelRequests: fu.modelUsage.requests,
+      inputTokens: fu.modelUsage.inTok,
+      outputTokens: fu.modelUsage.outTok,
+      estimated: fu.modelUsage.estimated || adapters.mode === 'fixture',
+      providerCalls: fu.collection?.providerCalls ?? 0,
+      estimatedCostUsd: fu.modelUsage.cost + (fu.collection?.costUsd ?? 0),
+      priceConfigVersion: deps.prices.version,
+      elapsedMs: deps.now().getTime() - started,
+    });
+  }
+  if (fu.status === 'yield') return 'yield';
+  const evidence = orderEvidence(await store.listEvidence(assessmentId), m);
   const input = buildAnalystInput({
     assessmentId,
     journey: m.journey,
