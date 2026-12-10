@@ -13,13 +13,15 @@ Requires Node 22.12+.
 
 ```
 npm ci
-npm run dev                 # http://localhost:3000
+npm run dev                 # http://127.0.0.1:3000
 ```
 
 With no `.env.local`, the app uses an embedded database under `./data`
-(gitignored) and local development accounts. Open the site, choose **Create a
-local account**, then **New assessment → Demo** and pick a synthetic case.
-Demo runs call no providers and cost nothing. Background jobs run after each
+(gitignored). Locally there is no sign-in: everyone who can reach the server is
+the one built-in local reviewer, so `npm run dev` listens on 127.0.0.1 only.
+Do not expose a local-mode server to a network; hosted mode requires Supabase
+Auth and refuses to start without it. On the home page, pick a demo business
+and choose **Start demo**. Demo runs call no providers and cost nothing. Background jobs run after each
 action in the dev server; `npm run worker` runs a separate polling worker if
 you want one.
 
@@ -30,17 +32,16 @@ Checks: `npm run check` (both typechecks and the test suite), `npm run build`
 
 | Step | Where |
 | --- | --- |
-| Sign in | `/login` (Supabase email/password or sign-in link in production) |
-| Create an assessment: business name, website, location, journey (quote or consultation, or appointment booking), objective | **Assessments → New assessment**. "Other" business models are refused as unsupported. |
-| Confirm identity and scope | Assessment **Overview**: choose the business that matches, confirm or edit the pages (and optional comparators). Nothing is fetched from the business's website before this. |
-| Watch research | **Overview**: progress steps, each collection step with its provider and target result, usage and cost ledger, history. **Cancel** is at the bottom. Failed or stuck runs show **Resume now**. |
-| Inspect evidence | **Evidence**: every record with its collector-issued ID, URL, provider status, target status, time, device, and captured text (internal only). Target and comparators are listed separately. |
-| Review findings | **Findings and review**: each finding beside the evidence it cites. Accept, reject with a reason, or edit wording (each change creates a new version). Quoted evidence is shown exactly as it would appear in the client report. |
-| Approve | Bottom of **Findings and review**: approves exactly the version and content hash shown. Any later change, or expiring evidence, cancels the approval. |
-| Export | **Reports → Export client report**. Client files contain accepted findings only, never raw page text. |
-| Internal records | **Reports → Internal records** (drafts and the approved assessment record). For the agency only. |
-| History and re-runs | **Assessments** lists every run; **Run again** creates a new assessment and keeps the old one. |
-| Stale and invalid reports | **Reports** marks the current report and every superseded or invalid export, with the reason. **Check a report file** tells whether a file someone sends you is the current approved report. |
+| Sign in | Hosted: `/login` (Supabase email/password or sign-in link). Local: no sign-in. |
+| Create an assessment: business name, website, location, journey (quote or consultation, or appointment booking), objective | **Assessments** (home page) once live research is available; otherwise pick a demo business. Unsupported business models are refused. |
+| Confirm identity and scope | The assessment page: choose the business that matches, confirm or edit the pages (and optional comparators). Nothing is fetched from the business's website before this. |
+| Watch research | The assessment page shows progress, collection steps with provider and target results, usage and cost, and history; it refreshes while work runs. **Cancel** stops the run; failed or stuck runs show **Resume now**. |
+| Inspect evidence | **Evidence** (linked from each finding and from the assessment page): every record with its collector-issued ID, URL, provider status, target status, time, device, and captured text (internal only). Target and comparators are listed separately. |
+| Review findings | Each finding sits beside the evidence it cites. **Accept**, **Reject** (with a reason), or **Edit wording**; each change creates a new version. **Accept the N I have not decided** accepts every valid pending finding. |
+| Approve and export | **Approve and create the client report** at the bottom approves exactly the current version and content hash and writes the client report in the same step. Client files contain accepted findings only, never raw page text. |
+| Stale and invalid reports | Any later change, or expired evidence, cancels the approval; the page says why and the previous report is marked not current. **Check a report file** (in Settings) tells whether a file someone sends you is the current approved report. |
+| Internal records | Drafts and the approved assessment record are listed on the assessment page, separately from the client report. For the agency only. |
+| History and re-runs | The home page lists every assessment; **Run again** creates a new assessment and keeps the old one. |
 
 ## 3. Configuration and secrets
 
@@ -65,10 +66,11 @@ Production refuses to start unless `DATABASE_URL`, Supabase Auth
 1. Put `ANTHROPIC_API_KEY` and `FIRECRAWL_API_KEY` in `.env.local` (or the
    hosting settings). `PAGESPEED_API_KEY` and `DATAFORSEO_LOGIN`/`_PASSWORD`
    are optional.
-2. A workspace **owner** opens **Settings**, sets the per-run limit
-   (0–5 USD) and monthly limit, and ticks **Allow live research**. New
+2. Restart the server. A workspace **owner** opens **Settings → Research on
+   real businesses**, sets the per-run limit (0–5 USD) and monthly limit, and
+   turns research on. New
    workspaces start with live research off.
-3. Create a live assessment. Identity candidates and proposed pages appear
+3. Create an assessment from the home page. Identity candidates and proposed pages appear
    before any page is fetched; confirm them to start research.
 
 What a live run does, all through fixed provider origins with the keys sent
@@ -147,8 +149,8 @@ and migration (the app is never deployed without it).
   `?mode=async` → `202`. Without the token → `401`. `GET` → `405`.
 - Smoke path after each deploy: sign in → demo assessment (Brightwater
   Plumbing) reaches **Ready for review** within a minute → accept all →
-  approve → export → the client report opens → **Check a report file**
-  reports it current.
+  approve and create the client report → the report opens → **Check a
+  report file** reports it current.
 
 ## 8. Operations
 
@@ -202,4 +204,4 @@ files, ledger, audit) is in the `gi` schema of one Postgres database.
 | Run sits at "Waiting" | No worker is running: locally the dev server runs jobs after actions (or use `npm run worker`); hosted, check the pg_cron schedule and `net._http_response`. |
 | "Analysis stopped: … budget" | The per-run or monthly limit was reached; raise it in **Settings** and use **Resume now** or re-run. |
 | A page is "blocked by the target" | The site refused automated collection. It stays unknown; it is not reported as a problem with the business. |
-| Approval disappeared | Something changed after approval (an edit, rejection, or expired evidence). **Reports** lists the reason; approve the new version. |
+| Approval disappeared | Something changed after approval (an edit, rejection, or expired evidence). The assessment page lists the reason; approve the new version. |

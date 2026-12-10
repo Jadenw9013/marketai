@@ -66,6 +66,19 @@ findings stack above their evidence. Print: print rules forced on: navigation, t
 forms hidden; findings keep citations; the demo band prints as a border. Neither is a
 real device or a print-to-PDF check.
 
+### After merging PR #1 (teammate's simplified UI, no sign-in in local mode)
+The walkthrough above ran on the earlier tabbed UI. After the merge, the demo journey
+was repeated on the single-page UI: start demo → Ready for review → accept all 9
+pending → **Approve and create the client report** (v2; report opens, CSP present, no
+scripts, approved by "Local reviewer", no email) → reject O5 → page says no current
+report (back in review; approved v2, current v3) → **Check a report file** on the v2
+HTML says "approved export, but not current" → approve v3 → Report ready. Evidence
+page lists 8 records. Settings shows research unavailable until keys are set, with no
+key values. Unknown or malformed assessment ids and their files → 404. Typecheck and
+tests pass on the merge (154 pass, 1 skipped). Cross-workspace isolation can no longer
+be exercised in the local UI (one built-in user); it remains covered by
+`tests/service.test.ts`.
+
 ### Endpoint and server checks (curl against local servers)
 - `GET /api/health` → 200 `{"ok":true,"db":"ok","migration":1}`; with the bearer token
   adds presence-only configuration, live readiness, job counts.

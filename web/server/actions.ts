@@ -3,12 +3,12 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { GiError } from '../../src/domain/errors.js';
-import { hashPassword, LOCAL_SESSION_COOKIE, signSession, verifyPassword, emailAllowed } from '../../src/service/auth.js';
+import { emailAllowed } from '../../src/service/auth.js';
 import * as svc from '../../src/service/assessments.js';
 import { withParam } from '../format.js';
 import { getApp } from './app.js';
 import { kickWorker } from './kick.js';
-import { requireSession, sessionSecret, supabaseServerClient, WORKSPACE_COOKIE, type Session } from './session.js';
+import { requireSession, supabaseServerClient, WORKSPACE_COOKIE, type Session } from './session.js';
 
 /*
  * Form actions. Each one authenticates from the request cookies, derives the
@@ -32,7 +32,7 @@ function messageFor(err: unknown, log: (e: string, f?: Record<string, unknown>) 
     return [err.message, ...err.details.slice(0, 3)].join(' ').slice(0, 400);
   }
   log('action.error', { error: err instanceof Error ? err.message : String(err) });
-  return 'The action could not be completed because of an unexpected server error. It has been logged; try again, and check Settings → Health if it repeats.';
+  return 'The action could not be completed because of an unexpected server error. It has been logged; try again.';
 }
 
 async function act(back: string, fn: (s: Session) => Promise<string | void>, okMsg?: string): Promise<never> {
@@ -63,45 +63,14 @@ export async function signIn(form: FormData): Promise<void> {
     const { error: e } = await supabase.auth.signInWithPassword({ email, password });
     if (e) error = 'Email or password is incorrect, or the account is not confirmed yet.';
   } else {
-    if (app.config.production) error = 'Local accounts are disabled in production.';
-    else {
-      const acct = await app.deps.store.getLocalAccount(email);
-      if (!acct || !(await verifyPassword(password, acct.password_hash))) error = 'Email or password is incorrect.';
-      else {
-        (await cookies()).set(LOCAL_SESSION_COOKIE, signSession(sessionSecret(app.config), acct.id, Date.now()), {
-          httpOnly: true,
-          sameSite: 'lax',
-          secure: app.config.production,
-          path: '/',
-          maxAge: 12 * 3600,
-        });
-      }
-    }
+    // Local mode has no sign-in; the login page redirects before this can be submitted.
+    error = 'Sign-in is not configured on this server.';
   }
   if (error) {
     app.deps.log('auth.sign_in_failed', { mode: app.config.authMode });
     redirect(withParam('/login', 'err', error));
   }
   redirect('/assessments');
-}
-
-/** Development only: create a local account (the first account becomes owner of its own workspace). */
-export async function createLocalAccount(form: FormData): Promise<void> {
-  const app = await getApp();
-  const email = str(form, 'email').toLowerCase();
-  const password = String(form.get('password') ?? '');
-  if (app.config.authMode !== 'local' || app.config.production) redirect(withParam('/login', 'err', 'Local accounts are not available on this server.'));
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect(withParam('/login?mode=create', 'err', 'Enter a valid email address.'));
-  if (!emailAllowed(email, app.config.allowedEmails)) redirect(withParam('/login?mode=create', 'err', 'This email address is not allowed to use this workspace.'));
-  if (await app.deps.store.getLocalAccount(email)) redirect(withParam('/login', 'err', 'An account with that email already exists. Sign in instead.'));
-  let hash: string;
-  try {
-    hash = await hashPassword(password);
-  } catch {
-    redirect(withParam('/login?mode=create', 'err', 'Use a password of at least 12 characters.'));
-  }
-  await app.deps.store.createLocalAccount(email, hash);
-  redirect(withParam('/login', 'ok', 'Account created. Sign in to continue.'));
 }
 
 export async function sendSignInLink(form: FormData): Promise<void> {
@@ -123,9 +92,7 @@ export async function signOut(): Promise<void> {
     const supabase = await supabaseServerClient(app.config);
     await supabase.auth.signOut();
   }
-  const jar = await cookies();
-  jar.delete(LOCAL_SESSION_COOKIE);
-  jar.delete(WORKSPACE_COOKIE);
+  (await cookies()).delete(WORKSPACE_COOKIE);
   redirect('/login');
 }
 
@@ -144,7 +111,7 @@ export async function switchWorkspace(form: FormData): Promise<void> {
 export async function createAssessmentAction(form: FormData): Promise<void> {
   const mode = str(form, 'mode');
   await act(
-    '/assessments/new',
+    '/assessments',
     async ({ app, ctx }) => {
       let id: string;
       if (mode === 'demo') id = await svc.createDemoAssessment(app, ctx, str(form, 'fixture'));
@@ -266,7 +233,7 @@ export async function reviewDecisionAction(form: FormData): Promise<void> {
   const decision = str(form, 'decision');
   const findingId = str(form, 'findingId');
   await act(
-    assessmentPath(id, `/review#${findingId || 'outcome'}`),
+    assessmentPath(id, `#${findingId || 'approve'}`),
     async (s) => {
       await assertBase(s, id, form);
       if (decision === 'accept') await svc.review(s.app, s.ctx, id, { type: 'accept', findingIds: [findingId], reason: str(form, 'reason') || null });
@@ -303,7 +270,7 @@ export async function editFindingAction(form: FormData): Promise<void> {
   const id = str(form, 'assessmentId');
   const findingId = str(form, 'findingId');
   await act(
-    assessmentPath(id, `/review#${findingId}`),
+    assessmentPath(id, `#${findingId}`),
     async (s) => {
       const m = await assertBase(s, id, form);
       const content = m.latest!.content;
@@ -328,7 +295,7 @@ export async function editFindingAction(form: FormData): Promise<void> {
 export async function outcomeAction(form: FormData): Promise<void> {
   const id = str(form, 'assessmentId');
   await act(
-    assessmentPath(id, '/review#outcome'),
+    assessmentPath(id, '#outcome'),
     async (s) => {
       await assertBase(s, id, form);
       await svc.review(s.app, s.ctx, id, { type: 'outcome', disposition: str(form, 'disposition') as 'no_action_justified', rationale: str(form, 'rationale') });
@@ -337,28 +304,25 @@ export async function outcomeAction(form: FormData): Promise<void> {
   );
 }
 
+/**
+ * One click for the reviewer: approve exactly the version they are looking
+ * at, then create its client report. If the export step fails the version
+ * stays approved and the page offers the export on its own.
+ */
 export async function approveAction(form: FormData): Promise<void> {
   const id = str(form, 'assessmentId');
-  await act(
-    assessmentPath(id, '/review#approve'),
-    async ({ app, ctx }) => {
-      const minutes = str(form, 'reviewMinutes');
-      const r = await svc.approveVersion(app, ctx, id, {
-        version: Number(str(form, 'version')),
-        hash: str(form, 'hash'),
-        reviewMinutes: minutes ? Math.max(0, Math.min(1000, Math.round(Number(minutes)))) : null,
-        note: str(form, 'note') || null,
-      });
-      return withParam(assessmentPath(id, '/reports'), 'ok', `Version ${r.version} approved. Export it to produce the client report.`);
-    },
-  );
+  await act(assessmentPath(id, '#report'), async ({ app, ctx }) => {
+    const r = await svc.approveVersion(app, ctx, id, { version: Number(str(form, 'version')), hash: str(form, 'hash'), reviewMinutes: null, note: null });
+    await svc.exportReport(app, ctx, id);
+    return withParam(assessmentPath(id, '#report'), 'ok', `Version ${r.version} approved. The client report is ready.`);
+  });
 }
 
 export async function exportAction(form: FormData): Promise<void> {
   const id = str(form, 'assessmentId');
-  await act(assessmentPath(id, '/reports'), async ({ app, ctx }) => {
+  await act(assessmentPath(id, '#report'), async ({ app, ctx }) => {
     const r = await svc.exportReport(app, ctx, id);
-    return withParam(assessmentPath(id, '/reports'), 'ok', `Client report for version ${r.version} exported.`);
+    return withParam(assessmentPath(id, '#report'), 'ok', `Client report for version ${r.version} is ready.`);
   });
 }
 

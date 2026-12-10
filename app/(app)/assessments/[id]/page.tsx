@@ -1,13 +1,14 @@
-import { orNotFound } from '../../../../web/server/guard';
-import { CaseHeader } from '../../../../web/components/CaseHeader';
 import Link from 'next/link';
 import { PAGE_ROLE_LABEL } from '../../../../src/reports/labels.js';
-import { assessmentDetail, evidenceFor } from '../../../../src/service/assessments.js';
+import { assessmentDetail, reportsModel, reviewModel } from '../../../../src/service/assessments.js';
 import { AutoRefresh } from '../../../../web/components/AutoRefresh';
+import { CaseHeader } from '../../../../web/components/CaseHeader';
+import { Findings } from '../../../../web/components/Findings';
 import { Flash } from '../../../../web/components/Flash';
 import { SubmitButton } from '../../../../web/components/SubmitButton';
-import { fmtTime, fmtUsd, relativeAge, RUNNING, STATE_COPY } from '../../../../web/format';
-import { cancelAction, confirmScopeAction, rejectIdentityAction, rerunAction, resolveIdentityAction, retryAction } from '../../../../web/server/actions';
+import { fileUrl, fmtTime, fmtUsd, RUNNING, STATE_COPY } from '../../../../web/format';
+import { cancelAction, confirmScopeAction, exportAction, rejectIdentityAction, rerunAction, resolveIdentityAction, retryAction } from '../../../../web/server/actions';
+import { orNotFound } from '../../../../web/server/guard';
 import { requireSession } from '../../../../web/server/session';
 
 export const metadata = { title: 'Assessment' };
@@ -21,60 +22,40 @@ interface Candidate {
   domain: string;
   location: string;
   phone: string | null;
-  address: string | null;
   source: string;
 }
 
-const PHASES = ['Business and pages confirmed', 'Evidence collected', 'Findings drafted and checked', 'Reviewed by a person', 'Version approved', 'Client report exported'] as const;
-
-function phaseIndex(state: string): number {
-  switch (state) {
-    case 'created':
-    case 'resolving_identity':
-    case 'awaiting_scope':
-    case 'identity_ambiguous':
-      return 0;
-    case 'collecting':
-      return 1;
-    case 'analyzing':
-      return 2;
-    case 'needs_review':
-      return 3;
-    case 'approved':
-      return 5;
-    case 'exported':
-      return 6;
-    default:
-      return -1;
-  }
-}
-
-export default async function Overview({ params, searchParams }: { params: Params; searchParams: SP }) {
+/** One page per assessment: what to do next, the findings to check, the client report, and the run's details. */
+export default async function AssessmentPage({ params, searchParams }: { params: Params; searchParams: SP }) {
   const { id } = await params;
   const sp = await searchParams;
   const { app, ctx } = await requireSession();
   const d = await orNotFound(assessmentDetail(app, ctx, id));
+  const m = await reviewModel(app, ctx, id);
+  const r = await reportsModel(app, ctx, id);
   const a = d.assessment;
   const s = STATE_COPY[a.state];
   const canAct = ctx.role !== 'viewer';
   const running = RUNNING.has(a.state);
   const limits = JSON.parse(a.limits_json) as { perRunBudgetUsd?: number };
-  const evidence = await evidenceFor(app, ctx, id);
-  const evidenceByStep = new Map(evidence.filter((e) => e.collectionStepId).map((e) => [e.collectionStepId!, e]));
   const candidates = d.candidates.map((c) => ({ row: c, rec: JSON.parse(c.record_json) as Candidate }));
   const proposal = a.scope_proposal_json
     ? (JSON.parse(a.scope_proposal_json) as { pages: { key: string; url: string; role: string }[]; notes: string[]; discovery: string; identity: { status: string; reasons: string[]; recommendedKey: string | null } })
     : null;
   const jobStuck = running && d.job && (d.job.status === 'failed' || (d.job.status === 'queued' && Date.parse(d.job.run_after) < Date.now() - 5 * 60_000));
-  const current = phaseIndex(a.state);
-  const stoppedAt = current === -1 ? Math.max(0, ...d.events.map((e) => phaseIndex(e.from_state))) : -1;
+
+  const approvalInForce = (a.state === 'approved' || a.state === 'exported') && Boolean(m.approval?.valid);
+  const current = r.current.current;
+  const pastExports = r.exports.filter((e) => e.kind === 'approved' && e.id !== current?.export.id).reverse();
+  const internal = r.artifacts.filter((x) => x.audience === 'internal');
+  const closedReason = a.state === 'stale' ? 'The evidence has expired, so this version can no longer be approved. Run the assessment again.' : !m.reviewable && !approvalInForce ? 'This assessment is not open for review.' : null;
 
   return (
     <>
       <CaseHeader app={app} ctx={ctx} id={id} />
       <Flash ok={sp.ok} err={sp.err} />
+
       <div className="statusline">
-        <span className={`state ${s.tone}`}>{s.label}</span>
         <p>{s.next}</p>
         <div className="actions no-print">
           {canAct && running ? (
@@ -85,17 +66,14 @@ export default async function Overview({ params, searchParams }: { params: Param
               </SubmitButton>
             </form>
           ) : null}
-          {canAct && ['partial', 'failed', 'cancelled', 'stale', 'blocked', 'needs_review', 'approved', 'exported'].includes(a.state) ? (
+          {canAct && ['partial', 'failed', 'cancelled', 'stale', 'blocked'].includes(a.state) ? (
             <form action={rerunAction}>
               <input type="hidden" name="assessmentId" value={a.id} />
-              <SubmitButton className="secondary" pendingText="Starting…">
-                Run again
-              </SubmitButton>
+              <SubmitButton pendingText="Starting…">Run again</SubmitButton>
             </form>
           ) : null}
         </div>
       </div>
-
       {a.failure_reason ? (
         <div className={`notice ${a.state === 'failed' ? 'err' : 'warn'}`}>
           <p>{a.failure_reason}</p>
@@ -111,9 +89,9 @@ export default async function Overview({ params, searchParams }: { params: Param
       {running ? <AutoRefresh /> : null}
 
       {a.state === 'awaiting_scope' && proposal ? (
-        <section aria-labelledby="scope-h">
-          <h2 id="scope-h">Confirm the business and pages</h2>
-          <p>Nothing has been fetched from the business’s website yet. Research covers the pages you confirm here. After they are collected, at most two more pages may be added, chosen only from links on those pages to the same website, when they could answer an open check. Each one is listed under Evidence and counts against the run limit.</p>
+        <section>
+          <h2>Confirm the business and pages</h2>
+          <p>Nothing has been fetched yet. Research covers the pages you confirm here, plus at most two more pages linked from them on the same website when they could answer an open check.</p>
           {proposal.identity.reasons.length ? (
             <div className="notice warn">
               <p>{proposal.identity.reasons.join(' ')}</p>
@@ -124,65 +102,51 @@ export default async function Overview({ params, searchParams }: { params: Param
               <input type="hidden" name="assessmentId" value={a.id} />
               <fieldset>
                 <legend>Which business is this?</legend>
-                <div style={{ display: 'grid', gap: '0.5rem' }}>
+                <div className="choices">
                   {candidates.map(({ row, rec }) => (
                     <label key={row.id} className="radio-card">
                       <input type="radio" name="candidateId" value={row.id} required defaultChecked={rec.candidateKey === proposal.identity.recommendedKey} />
                       <span>
                         <strong>{rec.name}</strong> {rec.domain}, {rec.location}
                         {rec.phone ? `, ${rec.phone}` : ''}
-                        <span className="hint" style={{ display: 'block' }}>
+                        <span className="hint block">
                           Source: {rec.source}. {row.reason}
                         </span>
                       </span>
                     </label>
                   ))}
                 </div>
-                <p className="hint" style={{ marginTop: '0.5rem' }}>
-                  Choosing the entry from your own input confirms identity on your word; the report says so.
-                </p>
               </fieldset>
               <fieldset>
                 <legend>Pages to research (up to 6)</legend>
-                {proposal.discovery !== 'ok' ? <p className="hint">The site map was not available, so only pages you named are listed. Add the booking or quote page below if you know it.</p> : null}
+                {proposal.discovery !== 'ok' ? <p className="hint">The site map was not available, so only the pages you named are listed. Add the booking or quote page below if you know it.</p> : null}
                 <input type="hidden" name="pageCount" value={proposal.pages.length} />
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th scope="col">Include</th>
-                        <th scope="col">Page</th>
-                        <th scope="col">What it is</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {proposal.pages.map((p, i) => (
-                        <tr key={p.key}>
-                          <td>
-                            <input type="checkbox" name={`page_${i}_include`} defaultChecked aria-label={`Include ${p.url}`} />
-                            <input type="hidden" name={`page_${i}_key`} value={p.key} />
-                            <input type="hidden" name={`page_${i}_url`} value={p.url} />
-                          </td>
-                          <td style={{ overflowWrap: 'anywhere' }}>{p.url}</td>
-                          <td>
-                            <select name={`page_${i}_role`} defaultValue={p.role} aria-label={`Role of ${p.url}`}>
-                              {Object.entries(PAGE_ROLE_LABEL).map(([k, v]) => (
-                                <option key={k} value={k}>
-                                  {v}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="choices">
+                  {proposal.pages.map((p, i) => (
+                    <div key={p.key} className="page-row">
+                      <label className="check">
+                        <input type="checkbox" name={`page_${i}_include`} defaultChecked />
+                        <span className="wrap">{p.url}</span>
+                      </label>
+                      <input type="hidden" name={`page_${i}_key`} value={p.key} />
+                      <input type="hidden" name={`page_${i}_url`} value={p.url} />
+                      <select name={`page_${i}_role`} defaultValue={p.role} aria-label={`What ${p.url} is`}>
+                        {Object.entries(PAGE_ROLE_LABEL).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
                 </div>
                 {proposal.notes.length ? <p className="hint">{proposal.notes.join(' ')}</p> : null}
-                <details style={{ marginTop: '0.75rem' }}>
-                  <summary>Add a page that is missing</summary>
+              </fieldset>
+              <details>
+                <summary>Add a missing page or a competitor to compare with</summary>
+                <div className="stack">
                   {[0, 1].map((i) => (
-                    <div key={i} className="grid-2" style={{ marginBottom: '0.5rem' }}>
+                    <div key={i} className="grid-2">
                       <label>
                         Page address on {d.business.canonical_domain}
                         <input type="text" name={`extra_${i}_url`} inputMode="url" placeholder={`https://${d.business.canonical_domain}/…`} />
@@ -199,61 +163,52 @@ export default async function Overview({ params, searchParams }: { params: Param
                       </label>
                     </div>
                   ))}
-                </details>
-              </fieldset>
-              <details>
-                <summary>Compare with a named competitor (optional, up to 2)</summary>
-                <p className="hint">Only declared comparators are researched, and only their home page. Their evidence is labelled as theirs and never attributed to the target.</p>
-                {[0, 1].map((i) => (
-                  <fieldset key={i} style={{ marginBottom: '0.75rem' }}>
-                    <legend>Comparator {i + 1}</legend>
-                    <div className="grid-2">
-                      <label>
-                        Name
-                        <input type="text" name={`cmp_${i}_name`} maxLength={200} />
-                      </label>
-                      <label>
-                        Website
-                        <input type="text" name={`cmp_${i}_website`} maxLength={500} />
-                      </label>
-                      <label>
-                        Location
-                        <input type="text" name={`cmp_${i}_location`} maxLength={200} />
-                      </label>
-                    </div>
-                    <label style={{ marginTop: '0.5rem' }}>
-                      Why this comparator <span className="hint">At least 20 characters, e.g. “Same suburb, same service, ranks above the target locally.”</span>
-                      <textarea name={`cmp_${i}_rationale`} maxLength={600} />
-                    </label>
-                  </fieldset>
-                ))}
+                  {[0, 1].map((i) => (
+                    <fieldset key={i}>
+                      <legend>Competitor {i + 1} (home page only)</legend>
+                      <div className="grid-2">
+                        <label>
+                          Name
+                          <input type="text" name={`cmp_${i}_name`} maxLength={200} />
+                        </label>
+                        <label>
+                          Website
+                          <input type="text" name={`cmp_${i}_website`} maxLength={500} />
+                        </label>
+                        <label>
+                          Location
+                          <input type="text" name={`cmp_${i}_location`} maxLength={200} />
+                        </label>
+                        <label>
+                          Why this competitor <span className="hint">At least 20 characters.</span>
+                          <input type="text" name={`cmp_${i}_rationale`} maxLength={600} />
+                        </label>
+                      </div>
+                    </fieldset>
+                  ))}
+                </div>
               </details>
               <label>
-                Your note <span className="hint">Why you are confident this is the right business and these are the right pages. Kept in the internal record.</span>
-                <textarea name="note" required minLength={3} maxLength={1000} />
+                How do you know this is the right business?
+                <input type="text" name="note" required minLength={3} maxLength={1000} />
               </label>
               <div className="actions">
                 <SubmitButton pendingText="Starting research…">Confirm and start research</SubmitButton>
-                <span className="hint">Budget for this run: {fmtUsd(limits.perRunBudgetUsd ?? null)}. Research stops before exceeding it.</span>
+                <span className="hint">Spending limit for this run: {fmtUsd(limits.perRunBudgetUsd ?? null)}.</span>
               </div>
             </form>
           ) : (
-            <p className="muted">A reviewer or owner needs to confirm the scope.</p>
+            <p className="muted">A reviewer or owner needs to confirm this.</p>
           )}
           {canAct ? (
-            <details style={{ marginTop: '1rem' }}>
+            <details className="more">
               <summary>None of these is the right business</summary>
-              <form action={rejectIdentityAction} className="stack">
+              <form action={rejectIdentityAction} className="inline">
                 <input type="hidden" name="assessmentId" value={a.id} />
-                <label>
-                  What is wrong
-                  <input type="text" name="note" required minLength={3} maxLength={1000} />
-                </label>
-                <div>
-                  <SubmitButton className="danger" pendingText="Stopping…">
-                    Stop without researching
-                  </SubmitButton>
-                </div>
+                <input type="text" name="note" required minLength={3} maxLength={1000} placeholder="What is wrong?" aria-label="What is wrong" />
+                <SubmitButton className="danger" pendingText="Stopping…">
+                  Stop without researching
+                </SubmitButton>
               </form>
             </details>
           ) : null}
@@ -261,37 +216,31 @@ export default async function Overview({ params, searchParams }: { params: Param
       ) : null}
 
       {a.state === 'identity_ambiguous' && canAct ? (
-        <section aria-labelledby="amb-h">
-          <h2 id="amb-h">Choose the right business</h2>
-          <p>Several listings could be this business. Research continues only after you choose one.</p>
+        <section>
+          <h2>Choose the right business</h2>
           <form action={resolveIdentityAction} className="stack">
             <input type="hidden" name="assessmentId" value={a.id} />
-            <fieldset>
-              <legend>Candidates</legend>
-              <div style={{ display: 'grid', gap: '0.5rem' }}>
-                {candidates.map(({ row, rec }) => (
-                  <label key={row.id} className="radio-card">
-                    <input type="radio" name="candidateId" value={row.id} required />
-                    <span>
-                      <strong>{rec.name}</strong> {rec.domain}, {rec.location}
-                      {rec.phone ? `, ${rec.phone}` : ''}
-                      <span className="hint" style={{ display: 'block' }}>
-                        {rec.source}. {row.reason}
-                      </span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <div className="choices">
+              {candidates.map(({ row, rec }) => (
+                <label key={row.id} className="radio-card">
+                  <input type="radio" name="candidateId" value={row.id} required />
+                  <span>
+                    <strong>{rec.name}</strong> {rec.domain}, {rec.location}
+                    {rec.phone ? `, ${rec.phone}` : ''}
+                    <span className="hint block">{row.reason}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
             <label>
-              Your note
+              How do you know?
               <input type="text" name="note" required minLength={3} maxLength={1000} />
             </label>
             <div>
               <SubmitButton pendingText="Confirming…">Confirm this business</SubmitButton>
             </div>
           </form>
-          <form action={rejectIdentityAction} className="actions" style={{ marginTop: '0.75rem' }}>
+          <form action={rejectIdentityAction} className="more">
             <input type="hidden" name="assessmentId" value={a.id} />
             <input type="hidden" name="note" value="None of the candidates is the business." />
             <SubmitButton className="danger" pendingText="Stopping…">
@@ -301,171 +250,131 @@ export default async function Overview({ params, searchParams }: { params: Param
         </section>
       ) : null}
 
-      <div className="two-col" style={{ marginTop: '1.5rem' }}>
-        <section aria-labelledby="progress-h">
-          <h2 id="progress-h">Progress</h2>
-          <ol className="steps">
-            {PHASES.map((label, i) => {
-              const cls = current === -1 ? (i < stoppedAt ? 'done' : i === stoppedAt ? 'stopped' : 'todo') : i < current ? 'done' : i === current ? 'current' : 'todo';
-              const word = cls === 'done' ? 'Done' : cls === 'current' ? (running ? 'In progress' : 'Waiting') : cls === 'stopped' ? STATE_COPY[a.state].label : '';
-              return (
-                <li key={label}>
-                  <span className={cls}>{label}</span>
-                  <span className={`muted ${cls}`}>{word}</span>
-                </li>
-              );
-            })}
-          </ol>
-
-          <h3 style={{ marginTop: '1.5rem' }}>Collection</h3>
-          {d.steps.length === 0 ? (
-            <p className="muted">{a.source_mode === 'fixture' ? 'Demo runs read recorded synthetic responses; there are no provider calls.' : 'No provider calls yet.'}</p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Source</th>
-                    <th scope="col">Target</th>
-                    <th scope="col">Result</th>
-                    <th scope="col" className="num">
-                      Tries
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.steps.map((st) => {
-                    const ev = evidenceByStep.get(st.id);
-                    return (
-                      <tr key={st.id}>
-                        <td>{st.source_id}</td>
-                        <td style={{ overflowWrap: 'anywhere' }}>
-                          {ev ? (
-                            <Link href={`/assessments/${a.id}/evidence#${ev.id}`}>{ev.requestedUrl ?? ev.key}</Link>
-                          ) : (
-                            <span className="muted">{st.provider_task_id ?? '—'}</span>
-                          )}
-                          {ev?.sampleConditions.device ? <span className="muted"> ({ev.sampleConditions.device})</span> : null}
-                        </td>
-                        <td>
-                          {st.status}
-                          {st.failure_reason ? <div className="muted">{st.failure_reason}</div> : null}
-                          {ev && ev.status !== 'ok' ? <div className="muted">Evidence: {ev.status.replace(/_/g, ' ')}</div> : null}
-                        </td>
-                        <td className="num">{st.attempts}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+      <section id="report">
+        {current ? (
+          <div className="notice ok">
+            <p>The client report is ready (version {current.version}).</p>
+            <div className="actions">
+              <a className="button" href={fileUrl(a.id, current.export.html_path)} target="_blank" rel="noopener">
+                Open client report
+              </a>
+              <a className="button secondary" href={fileUrl(a.id, current.export.html_path, true)}>
+                Download
+              </a>
             </div>
-          )}
-        </section>
+          </div>
+        ) : approvalInForce && canAct ? (
+          <form action={exportAction} className="actions">
+            <input type="hidden" name="assessmentId" value={a.id} />
+            <SubmitButton pendingText="Creating…">Create the client report</SubmitButton>
+          </form>
+        ) : r.current.reasons.length && r.approvals.length ? (
+          <div className="notice warn">
+            <p>There is no current client report: {r.current.reasons.join(' ')}</p>
+          </div>
+        ) : null}
+      </section>
 
-        <section aria-labelledby="usage-h">
-          <h2 id="usage-h">Usage and cost</h2>
-          {a.source_mode === 'fixture' ? (
-            <p className="muted">Demo runs cost nothing and call no providers.</p>
-          ) : (
-            <>
-              <p>
-                {fmtUsd(d.spentUsd)} counted against this run’s limit of {fmtUsd(limits.perRunBudgetUsd ?? null)}.{' '}
-                <span className="muted">Open reservations count at their worst case until the provider reports the actual cost.</span>
-              </p>
-              {d.ledger.length ? (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th scope="col">Provider</th>
-                        <th scope="col">Call</th>
-                        <th scope="col">Status</th>
-                        <th scope="col" className="num">
-                          Reserved
-                        </th>
-                        <th scope="col" className="num">
-                          Actual
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {d.ledger.map((l) => (
-                        <tr key={l.id}>
-                          <td>{l.provider}</td>
-                          <td>{l.operation}</td>
-                          <td>{l.status}</td>
-                          <td className="num">{fmtUsd(Number(l.reserved_usd))}</td>
-                          <td className="num">{l.actual_usd === null ? '—' : fmtUsd(Number(l.actual_usd))}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="muted">No paid calls yet.</p>
-              )}
-            </>
-          )}
+      {m.latest ? (
+        <Findings
+          assessmentId={a.id}
+          content={m.latest.content}
+          version={m.latest.version}
+          hash={m.latest.hash}
+          editable={m.reviewable && canAct && a.state !== 'stale'}
+          blockers={m.blockers}
+          approved={approvalInForce}
+          closedReason={closedReason}
+        />
+      ) : null}
 
-          {d.evidenceSummary.total ? (
-            <>
-              <h3 style={{ marginTop: '1.5rem' }}>Evidence</h3>
-              <p>
-                {d.evidenceSummary.ok} of {d.evidenceSummary.total} items collected; {d.evidenceSummary.notOk} blocked, unavailable or errored (these stay unknown and are never read as a weakness of the business).{' '}
-                {d.evidenceSummary.expired ? (
-                  <strong>{d.evidenceSummary.expired} expired.</strong>
-                ) : d.evidenceSummary.earliestExpiry ? (
-                  <span className="muted">Earliest expiry {relativeAge(d.evidenceSummary.earliestExpiry)} ({fmtTime(d.evidenceSummary.earliestExpiry)}).</span>
-                ) : null}
-              </p>
-            </>
-          ) : null}
-
-          <h3 style={{ marginTop: '1.5rem' }}>History</h3>
-          <ul className="timeline">
-            {d.events
-              .slice()
-              .reverse()
-              .map((e, i) => {
-                const actor = JSON.parse(e.actor_json) as { kind: string; reviewer?: string; component?: string };
-                return (
-                  <li key={i}>
-                    <strong>{STATE_COPY[e.to_state as keyof typeof STATE_COPY]?.label ?? e.to_state}</strong> <span className="muted">{fmtTime(e.at)}</span>
-                    <div>{e.reason}</div>
-                    <div className="muted">{actor.kind === 'operator' ? `By ${actor.reviewer}` : `System (${actor.component})`}</div>
-                  </li>
-                );
-              })}
-            <li>
-              <strong>Created</strong> <span className="muted">{fmtTime(a.created_at)}</span>
-              {a.rerun_of ? (
-                <div>
-                  Re-run of <Link href={`/assessments/${a.rerun_of}`}>an earlier assessment</Link>.
-                </div>
-              ) : null}
-            </li>
+      <details className="more">
+        <summary>Run details</summary>
+        <p>
+          <Link href={`/assessments/${a.id}/evidence`}>Evidence collected ({d.evidenceSummary.total})</Link>
+          {d.evidenceSummary.notOk ? <span className="muted"> {d.evidenceSummary.notOk} blocked or unavailable; these stay unknown.</span> : null}
+        </p>
+        {a.source_mode === 'live' ? (
+          <p>
+            Cost: {fmtUsd(d.spentUsd)} of a {fmtUsd(limits.perRunBudgetUsd ?? null)} limit.
+          </p>
+        ) : null}
+        {d.steps.some((st) => st.failure_reason) ? (
+          <ul>
+            {d.steps
+              .filter((st) => st.failure_reason)
+              .map((st) => (
+                <li key={st.id}>
+                  {st.source_id}: {st.failure_reason}
+                </li>
+              ))}
           </ul>
-
-          {canAct && (running || ['awaiting_scope', 'identity_ambiguous', 'needs_review', 'approved', 'partial'].includes(a.state)) ? (
-            <details style={{ marginTop: '1.5rem' }} className="no-print">
-              <summary>Cancel this assessment</summary>
-              <form action={cancelAction} className="stack">
+        ) : null}
+        <ul className="timeline">
+          {d.events
+            .slice()
+            .reverse()
+            .map((e, i) => (
+              <li key={i}>
+                <strong>{STATE_COPY[e.to_state as keyof typeof STATE_COPY]?.label ?? e.to_state}</strong> <span className="muted">{fmtTime(e.at)}</span>
+                <div>{e.reason}</div>
+              </li>
+            ))}
+          <li>
+            <strong>Created</strong> <span className="muted">{fmtTime(a.created_at)}</span>
+            {a.rerun_of ? (
+              <>
+                {' '}
+                <Link href={`/assessments/${a.rerun_of}`}>Re-run of an earlier assessment</Link>
+              </>
+            ) : null}
+          </li>
+        </ul>
+        {pastExports.length || internal.length ? (
+          <>
+            <h3>Files</h3>
+            <ul>
+              {pastExports.map((e) => (
+                <li key={e.id}>
+                  <a href={fileUrl(a.id, e.html_path)} target="_blank" rel="noopener">
+                    Client report, version {e.report_version}
+                  </a>{' '}
+                  <span className="muted">superseded; do not send</span>
+                </li>
+              ))}
+              {internal.map((x) => (
+                <li key={x.path}>
+                  <a href={fileUrl(a.id, x.path, !x.path.endsWith('.html'))} target={x.path.endsWith('.html') ? '_blank' : undefined} rel="noopener">
+                    {x.path.slice(a.id.length + 1)}
+                  </a>{' '}
+                  <span className="muted">internal; never send to a client</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {canAct ? (
+          <div className="actions no-print">
+            {['needs_review', 'approved', 'exported'].includes(a.state) ? (
+              <form action={rerunAction}>
                 <input type="hidden" name="assessmentId" value={a.id} />
-                <p className="hint">Stops research immediately. Calls already made are still counted. Approved reports lose their current designation. This cannot be undone; you can run it again later.</p>
-                <label>
-                  Reason
-                  <input type="text" name="reason" required minLength={3} maxLength={500} />
-                </label>
-                <div>
-                  <SubmitButton className="danger" pendingText="Cancelling…">
-                    Cancel assessment
-                  </SubmitButton>
-                </div>
+                <SubmitButton className="secondary" pendingText="Starting…">
+                  Run again
+                </SubmitButton>
               </form>
-            </details>
-          ) : null}
-        </section>
-      </div>
+            ) : null}
+            {running || ['awaiting_scope', 'identity_ambiguous', 'needs_review', 'approved', 'partial'].includes(a.state) ? (
+              <form action={cancelAction}>
+                <input type="hidden" name="assessmentId" value={a.id} />
+                <input type="hidden" name="reason" value="Cancelled by the reviewer." />
+                <SubmitButton className="danger" pendingText="Cancelling…">
+                  Cancel assessment
+                </SubmitButton>
+              </form>
+            ) : null}
+          </div>
+        ) : null}
+      </details>
     </>
   );
 }

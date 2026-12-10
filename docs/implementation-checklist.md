@@ -66,13 +66,15 @@ the production release section is current.
       failed, partial, cancelled, identity ambiguous, no-action, insufficient evidence,
       invalid findings (validator notes), approval invalidated, stale
 - [x] Unsupported business models refused at creation ("other" journey)
-- [x] Browser walkthrough of the demo journey, mobile-width and print styles (see record)
+- [x] Browser walkthrough of the demo journey, mobile-width and print styles (see record);
+      repeated on the merged single-page UI
 - [~] Mobile checked by forcing small-screen CSS in a desktop window; not on a real device
 
 ### Platform
 - [x] Postgres storage (PGlite locally), append-only migrations with advisory lock
 - [x] Server-side authorization from session + membership; roles; cross-workspace = not found
-- [x] Supabase Auth (password, sign-in link), local dev accounts (refused in production)
+- [x] Supabase Auth (password, sign-in link) in hosted mode; local mode has one built-in
+      reviewer and no sign-in (refused in production; dev server bound to 127.0.0.1)
 - [x] Production config refusal (database, Supabase Auth, allowlist, worker secret, app URL),
       logged by name once
 - [x] Durable job queue: leases, heartbeats, yield/resume, backoff, cancel, maintenance
