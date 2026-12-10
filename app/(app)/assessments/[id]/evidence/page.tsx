@@ -154,21 +154,18 @@ export default async function EvidencePage({ params }: { params: Params }) {
   if (evidence.length === 0) {
     return (
       <>
-        <CaseHeader app={app} ctx={ctx} id={id} />
+        <CaseHeader app={app} ctx={ctx} id={id} sub="Evidence" />
         <div className="empty">
         <h2>No evidence yet</h2>
-        <p>{d.assessment.state === 'awaiting_scope' ? 'Evidence is collected after you confirm the business and pages on the Overview tab.' : 'Evidence appears here as it is collected.'}</p>
+        <p>{d.assessment.state === 'awaiting_scope' ? 'Evidence is collected after you confirm the business and pages.' : 'Evidence appears here as it is collected.'}</p>
       </div>
       </>
     );
   }
   return (
     <>
-      <CaseHeader app={app} ctx={ctx} id={id} />
-      <p>
-        Everything the findings may cite. Each item records where it came from, when, and what the provider and the website returned. Blocked or unavailable items are shown as unknown; they are never evidence that something is missing.
-        Website addresses are shown as text only; open them yourself only if you need to.
-      </p>
+      <CaseHeader app={app} ctx={ctx} id={id} sub="Evidence" />
+      <p>Everything the findings may cite. Blocked or unavailable items are unknown, never evidence that something is missing.</p>
       <h2 className="section-title">{d.business.name}</h2>
       {target.map((e) => (
         <EvidenceItem key={e.id} e={e} subjectName={names.get(e.subjectBusinessId) ?? 'Unknown'} now={now} />

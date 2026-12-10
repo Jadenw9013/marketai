@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { Flash } from '../../web/components/Flash';
 import { SubmitButton } from '../../web/components/SubmitButton';
-import { createLocalAccount, sendSignInLink, signIn } from '../../web/server/actions';
+import { sendSignInLink, signIn } from '../../web/server/actions';
 import { getApp } from '../../web/server/app';
 import { getSession } from '../../web/server/session';
 
@@ -11,11 +11,11 @@ export const metadata = { title: 'Sign in' };
 
 type SP = Promise<{ mode?: string; ok?: string; err?: string }>;
 
+/** Only hosted (Supabase) servers show this page. Local development has no sign-in and redirects straight in. */
 export default async function LoginPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  let app;
   try {
-    app = await getApp();
+    await getApp();
   } catch {
     return (
       <div className="signin">
@@ -27,29 +27,13 @@ export default async function LoginPage({ searchParams }: { searchParams: SP }) 
     );
   }
   if (await getSession()) redirect('/assessments');
-  const local = app.config.authMode === 'local';
-  const mode = sp.mode === 'create' && local ? 'create' : sp.mode === 'link' && !local ? 'link' : 'password';
+  const link = sp.mode === 'link';
   return (
     <div className="signin">
       <div className="panel">
         <h1>Growth Intelligence</h1>
-        <p className="muted">Evidence-backed assessments, reviewed by a person before anything reaches a client.</p>
         <Flash ok={sp.ok} err={sp.err} />
-        {mode === 'create' ? (
-          <form action={createLocalAccount} className="stack">
-            <p className="hint">Local development account. Stored only in this machine’s database and disabled in production.</p>
-            <label>
-              Email
-              <input type="email" name="email" autoComplete="email" required />
-            </label>
-            <label>
-              Password <span className="hint">At least 12 characters.</span>
-              <input type="password" name="password" autoComplete="new-password" minLength={12} required />
-            </label>
-            <SubmitButton pendingText="Creating account…">Create account</SubmitButton>
-            <Link href="/login">I already have an account</Link>
-          </form>
-        ) : mode === 'link' ? (
+        {link ? (
           <form action={sendSignInLink} className="stack">
             <label>
               Email
@@ -69,15 +53,7 @@ export default async function LoginPage({ searchParams }: { searchParams: SP }) 
               <input type="password" name="password" autoComplete="current-password" required />
             </label>
             <SubmitButton pendingText="Signing in…">Sign in</SubmitButton>
-            {local ? (
-              <p className="hint">
-                Local mode. <Link href="/login?mode=create">Create a local account</Link>
-              </p>
-            ) : (
-              <p className="hint">
-                <Link href="/login?mode=link">Email me a sign-in link</Link>. Accounts are created by the workspace owner in Supabase.
-              </p>
-            )}
+            <Link href="/login?mode=link">Email me a sign-in link</Link>
           </form>
         )}
       </div>

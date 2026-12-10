@@ -1,29 +1,20 @@
-import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createServerClient } from '@supabase/ssr';
 import type { App } from '../../src/app.js';
 import type { ServerConfig } from '../../src/config/env.js';
 import { GiError } from '../../src/domain/errors.js';
-import { ensureUser, LOCAL_SESSION_COOKIE, readSession, workspaceContext, type WorkspaceContext } from '../../src/service/auth.js';
+import { ensureUser, workspaceContext, type WorkspaceContext } from '../../src/service/auth.js';
 import { getApp } from './app.js';
 
 export const WORKSPACE_COOKIE = 'gi_ws';
 
 /**
- * Development-only fallback so a fresh checkout can sign in; sessions reset on
- * restart. Held on globalThis because route handlers and pages can be bundled
- * as separate module instances and must agree on one value per process.
+ * Local development has no sign-in: everyone who can reach this server is the
+ * same local user, who owns one workspace. Never used in production, where
+ * Supabase Auth is required (see configProblems).
  */
-const DEV_SECRET_KEY = Symbol.for('growth-intelligence.dev-session-secret');
-
-export function sessionSecret(config: ServerConfig): string {
-  if (config.sessionSecret) return config.sessionSecret;
-  if (config.production) throw new GiError('CONFIG_INVALID', 'GI_SESSION_SECRET is required.');
-  const g = globalThis as { [DEV_SECRET_KEY]?: string };
-  g[DEV_SECRET_KEY] ??= randomBytes(32).toString('hex');
-  return g[DEV_SECRET_KEY];
-}
+const LOCAL_IDENTITY = { subject: 'local:default', email: 'local@localhost', displayName: 'Local reviewer' };
 
 export async function supabaseServerClient(config: ServerConfig) {
   if (!config.supabase) throw new GiError('CONFIG_INVALID', 'Supabase Auth is not configured.');
@@ -42,8 +33,8 @@ export async function supabaseServerClient(config: ServerConfig) {
   });
 }
 
-/** The authenticated identity for this request, from Supabase Auth or a signed local session cookie. */
-async function identity(app: App): Promise<{ subject: string; email: string } | null> {
+/** The identity for this request: Supabase Auth when configured, otherwise the single local user. */
+async function identity(app: App): Promise<{ subject: string; email: string; displayName?: string } | null> {
   if (app.config.authMode === 'supabase') {
     const supabase = await supabaseServerClient(app.config);
     const { data } = await supabase.auth.getClaims();
@@ -51,12 +42,8 @@ async function identity(app: App): Promise<{ subject: string; email: string } | 
     if (!claims?.sub || !claims.email) return null;
     return { subject: `supabase:${claims.sub}`, email: claims.email };
   }
-  if (app.config.production) return null; // local accounts never work in production
-  const token = (await cookies()).get(LOCAL_SESSION_COOKIE)?.value;
-  const accountId = readSession(sessionSecret(app.config), token, Date.now());
-  if (!accountId) return null;
-  const account = await app.deps.store.getLocalAccountById(accountId);
-  return account ? { subject: `local:${account.id}`, email: account.email } : null;
+  if (app.config.production) return null; // the local user never exists in production
+  return LOCAL_IDENTITY;
 }
 
 export interface Session {
