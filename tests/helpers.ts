@@ -16,6 +16,7 @@ import { loadLatestVersion } from '../src/reports/approval.js';
 export const TEST_CONFIG: ServerConfig = {
   production: false,
   databaseUrl: null,
+  databaseCaCert: null,
   dataDir: null,
   authMode: 'local',
   sessionSecret: 'test-session-secret-0123456789abcdef',

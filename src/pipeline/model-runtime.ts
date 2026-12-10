@@ -64,15 +64,14 @@ export function runtimeModelClient(params: {
       const inChars = request.system.length + JSON.stringify(request.input).length + 400;
       const worstInputTokens = Math.ceil(inChars / CHARS_PER_TOKEN_LOWER_BOUND);
       const worstUsd = (worstInputTokens * price.inputPerMTok + request.maxOutputTokens * price.outputPerMTok) / 1_000_000;
-      const reservation = await spend.reserve('anthropic', `messages:${request.role}`, `${assessmentId}|model|${hash}`, worstUsd);
+      const reservation = await spend.reserveRetrying('anthropic', `messages:${request.role}`, `${assessmentId}|model|${hash}`, worstUsd);
       let response: ModelResponse;
       try {
         response = await client.complete(request, { ...ctx, signal: control.signal });
       } catch (err) {
-        // The request may have been processed (and billed) before the failure: settle at worst case
-        // unless we know nothing was sent.
-        const aborted = control.signal.aborted;
-        await spend.settle(reservation, aborted ? 0 : worstUsd, { error: true, assumed: aborted ? 'cancelled_before_billing_unknown' : 'worst_case_after_error' });
+        // The request may have been processed (and billed) before the failure or cancellation:
+        // count it at worst case rather than guess.
+        await spend.settle(reservation, worstUsd, { error: true, assumed: 'worst_case_after_error_or_cancel' });
         throw err;
       }
       const actual =

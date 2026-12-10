@@ -17,14 +17,14 @@ const SECRET_ENV_NAMES = [
   'SUPABASE_SERVICE_ROLE_KEY',
 ];
 
-const PATTERNS: RegExp[] = [
-  /sk-ant-[A-Za-z0-9_-]{8,}/g,
-  /fc-[A-Za-z0-9]{16,}/g,
-  /AIza[0-9A-Za-z_-]{20,}/g,
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-  /(postgres(?:ql)?:\/\/[^:\s/]+:)[^@\s]+@/gi,
-  /([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"]+/gi,
+const PATTERNS: [RegExp, string][] = [
+  [/sk-ant-[A-Za-z0-9_-]{8,}/g, '[REDACTED]'],
+  [/\bfc-[A-Za-z0-9]{16,}/g, '[REDACTED]'],
+  [/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED]'],
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]'],
+  [/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED]'],
+  [/(postgres(?:ql)?:\/\/[^:\s/@]+:)[^@\s]+@/gi, '$1[REDACTED]@'],
+  [/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"]+/gi, '$1[REDACTED]'],
 ];
 
 export function redactString(s: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -33,9 +33,7 @@ export function redactString(s: string, env: NodeJS.ProcessEnv = process.env): s
     const v = env[name];
     if (v && v.length >= 6) out = out.split(v).join(`[${name}]`);
   }
-  for (const re of PATTERNS) {
-    out = out.replace(re, (m, prefix?: string) => (typeof prefix === 'string' && prefix && m.startsWith(prefix) ? `${prefix}[REDACTED]@`.replace(/@$/, m.endsWith('@') ? '@' : '') : '[REDACTED]'));
-  }
+  for (const [re, replacement] of PATTERNS) out = out.replace(re, replacement);
   return out;
 }
 

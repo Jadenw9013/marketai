@@ -68,6 +68,22 @@ export class SpendGuard {
     });
   }
 
+  /**
+   * Reserve under a key that may already have been used by an interrupted
+   * attempt (worker killed mid-call). The earlier reservation is settled at its
+   * worst case (the provider may have billed it) and a numbered key is used, at
+   * most `maxRetries` times.
+   */
+  async reserveRetrying(provider: string, operation: string, key: string, worstCaseUsd: number, maxRetries = 2): Promise<SpendReservation> {
+    for (let n = 0; n <= maxRetries; n++) {
+      const k = n === 0 ? key : `${key}|retry${n}`;
+      const prior = await this.store.getReservationByKey(k);
+      if (!prior) return this.reserve(provider, operation, k, worstCaseUsd);
+      if (prior.status === 'reserved') await this.store.settleReservation(prior.id, Number(prior.reserved_usd), { assumed: 'worst_case_after_interruption' });
+    }
+    throw new GiError('RETRY_LIMIT', `${provider} ${operation} was interrupted ${maxRetries + 1} times; not dispatched again.`);
+  }
+
   private async monthTotals(): Promise<number> {
     const rows = await this.store.db.query<{ usd: number }>(
       `SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN actual_usd ELSE reserved_usd END), 0)::float8 AS usd

@@ -112,12 +112,15 @@ export class PgDb extends BaseDb {
   readonly kind = 'pg' as const;
   private pool: import('pg').Pool;
 
-  constructor(pool: import('pg').Pool) {
+  constructor(
+    pool: import('pg').Pool,
+    private readonly lockTimeoutMs = 15_000,
+  ) {
     super();
     this.pool = pool;
   }
 
-  static async connect(connectionString: string, opts: { max?: number } = {}): Promise<PgDb> {
+  static async connect(connectionString: string, opts: { max?: number; lockTimeoutMs?: number; caCert?: string | null } = {}): Promise<PgDb> {
     const pg = await import('pg');
     const Pool = pg.default?.Pool ?? (pg as unknown as { Pool: typeof import('pg').Pool }).Pool;
     const pool = new Pool({
@@ -125,15 +128,14 @@ export class PgDb extends BaseDb {
       max: opts.max ?? 5,
       idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 10_000,
-      // Server-side guards so a stuck statement or lock cannot hold a request forever.
-      statement_timeout: 60_000,
-      lock_timeout: 15_000,
       application_name: 'growth-intelligence',
+      // TLS with certificate verification. A provider CA (e.g. Supabase's) can be supplied as PEM.
+      ...(opts.caCert ? { ssl: { ca: opts.caCert, rejectUnauthorized: true } } : {}),
     } as import('pg').PoolConfig);
     pool.on('error', () => {
       /* idle client errors are surfaced on the next query */
     });
-    return new PgDb(pool);
+    return new PgDb(pool, Math.max(100, Math.floor(opts.lockTimeoutMs ?? 15_000)));
   }
 
   protected async rootQuery(sql: string, params: unknown[]): Promise<unknown[]> {
@@ -144,6 +146,9 @@ export class PgDb extends BaseDb {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // Per-transaction guards (pooler-safe): a stuck lock or statement cannot hold a request forever.
+      await client.query(`SET LOCAL lock_timeout = '${this.lockTimeoutMs}ms'`);
+      await client.query("SET LOCAL statement_timeout = '60s'");
       const out = await fn(client);
       await client.query('COMMIT');
       return out;
@@ -251,7 +256,7 @@ export async function migrate(db: Db, opts: { dir?: string; now?: () => Date } =
 }
 
 /** Open the configured database: DATABASE_URL (Postgres) or an embedded PGlite directory. */
-export async function openDb(opts: { databaseUrl?: string | null; pgliteDir?: string | null }): Promise<Db> {
-  if (opts.databaseUrl) return PgDb.connect(opts.databaseUrl);
+export async function openDb(opts: { databaseUrl?: string | null; pgliteDir?: string | null; caCert?: string | null; lockTimeoutMs?: number }): Promise<Db> {
+  if (opts.databaseUrl) return PgDb.connect(opts.databaseUrl, { caCert: opts.caCert ?? null, lockTimeoutMs: opts.lockTimeoutMs });
   return PgliteDb.open(opts.pgliteDir ?? undefined);
 }

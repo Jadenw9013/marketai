@@ -876,15 +876,14 @@ export class Store {
 
   async enqueueJob(workspaceId: string, assessmentId: string): Promise<JobRow> {
     const now = this.iso();
-    const existing = await this.one<JobRow>("SELECT * FROM gi.jobs WHERE assessment_id = $1 AND status IN ('queued', 'running')", [assessmentId]);
-    if (existing) return existing;
-    const id = newId('job');
+    // At most one active job per assessment (partial unique index); a concurrent enqueue returns the existing job.
     await this.db.query(
       `INSERT INTO gi.jobs (id, workspace_id, assessment_id, kind, status, run_after, created_at, updated_at)
-       VALUES ($1, $2, $3, 'run_assessment', 'queued', $4, $4, $4)`,
-      [id, workspaceId, assessmentId, now],
+       VALUES ($1, $2, $3, 'run_assessment', 'queued', $4, $4, $4)
+       ON CONFLICT (assessment_id) WHERE status IN ('queued', 'running') DO NOTHING`,
+      [newId('job'), workspaceId, assessmentId, now],
     );
-    return (await this.one<JobRow>('SELECT * FROM gi.jobs WHERE id = $1', [id]))!;
+    return (await this.one<JobRow>("SELECT * FROM gi.jobs WHERE assessment_id = $1 AND status IN ('queued', 'running') ORDER BY seq DESC LIMIT 1", [assessmentId]))!;
   }
 
   /** Claim one due job: queued and due, or running with an expired lease (crashed worker). */

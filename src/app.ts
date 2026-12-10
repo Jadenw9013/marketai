@@ -34,6 +34,8 @@ export interface AppOptions {
   config?: ServerConfig;
   /** Skip migrations (they are applied by the deploy step in production). */
   skipMigrations?: boolean;
+  /** Test seam: build live-mode adapters (e.g. real adapter classes over a fake fetch). */
+  liveAdapters?: (config: ServerConfig, policies: PipelineDeps['policies']) => RunAdapters;
 }
 
 export interface App {
@@ -46,6 +48,7 @@ export interface App {
   registerFixture(fx: FixtureCase): void;
   getFixture(id: string): FixtureCase;
   listFixtures(): FixtureCase[];
+  liveAdapters: (config: ServerConfig, policies: PipelineDeps['policies']) => RunAdapters;
   close(): Promise<void>;
 }
 
@@ -63,7 +66,7 @@ export async function openApp(opts: AppOptions = {}): Promise<App> {
     throw new GiError('CONFIG_INVALID', 'DATABASE_URL is required in production; the embedded database is for local use only.');
   }
   const pgliteDir = opts.pgliteDir === 'memory' ? null : (opts.pgliteDir ?? join(config.dataDir ?? join(rootDir, 'data'), 'pglite'));
-  const db = await openDb({ databaseUrl, pgliteDir });
+  const db = await openDb({ databaseUrl, pgliteDir, caCert: config.databaseCaCert });
   if (!opts.skipMigrations) await migrate(db, { dir: join(rootDir, 'db', 'migrations'), now });
   const store = new Store(db, now);
   await store.ensureWorkspace(DEFAULT_WORKSPACE_ID, 'Local workspace');
@@ -84,6 +87,7 @@ export async function openApp(opts: AppOptions = {}): Promise<App> {
     registerFixture: (fx) => void registered.set(fx.id, fx),
     getFixture: (id) => registered.get(id) ?? loadFixtureCase(fixturesDir, id),
     listFixtures: () => listFixtureCases(fixturesDir),
+    liveAdapters: opts.liveAdapters ?? createLiveAdapters,
     close: () => db.close(),
   };
 }
@@ -99,7 +103,7 @@ export function fixtureRunAdapters(fx: FixtureCase): RunAdapters {
 }
 
 export function adaptersFor(app: App, row: AssessmentRow): RunAdapters {
-  if (row.source_mode === 'live') return createLiveAdapters(app.config, app.deps.policies);
+  if (row.source_mode === 'live') return app.liveAdapters(app.config, app.deps.policies);
   if (!row.fixture_case_id) throw new GiError('FIXTURE_MISSING', 'Fixture assessment has no fixture case id.');
   return fixtureRunAdapters(app.getFixture(row.fixture_case_id));
 }

@@ -56,7 +56,15 @@ export class AnthropicModelClient implements ModelClient {
       },
       { signal: ctx.signal, timeout: this.opts.timeoutMs },
     );
-    const message = await stream.finalMessage();
+    let message: Awaited<ReturnType<typeof stream.finalMessage>>;
+    try {
+      message = await stream.finalMessage();
+    } catch (err) {
+      const code = anthropicErrorCode(err);
+      // Transient provider conditions are retried later by the worker (the SDK already retried twice).
+      const transient = ['rate_limited', 'server_error', 'connection_error', 'timeout'].includes(code);
+      throw new GiError(transient ? 'PROVIDER_TRANSIENT' : code === 'cancelled' ? 'CANCELLED' : 'PROVIDER_ERROR', `Model provider error: ${code}.`);
+    }
     const text = message.content
       .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
       .map((b) => b.text)
@@ -87,6 +95,7 @@ export function anthropicErrorCode(err: unknown): string {
   if (err instanceof Anthropic.BadRequestError) return 'bad_request';
   if (err instanceof Anthropic.InternalServerError) return 'server_error';
   if (err instanceof Anthropic.APIConnectionError) return 'connection_error';
+  if (err instanceof Anthropic.APIError && err.status === 529) return 'server_error'; // overloaded
   if (err instanceof Anthropic.APIError) return `api_error_${err.status ?? 'unknown'}`;
   return 'exception';
 }

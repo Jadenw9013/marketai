@@ -15,6 +15,7 @@ const optional = z
 const EnvSchema = z.object({
   NODE_ENV: z.string().optional(),
   DATABASE_URL: optional,
+  DATABASE_CA_CERT: optional,
   GI_DATA_DIR: optional,
   GI_AUTH_MODE: z.enum(['supabase', 'local']).optional(),
   GI_SESSION_SECRET: optional,
@@ -39,6 +40,8 @@ const EnvSchema = z.object({
 export interface ServerConfig {
   production: boolean;
   databaseUrl: string | null;
+  /** PEM CA certificate for verifying the database server (e.g. Supabase's CA). */
+  databaseCaCert: string | null;
   dataDir: string | null;
   authMode: 'supabase' | 'local';
   sessionSecret: string | null;
@@ -61,6 +64,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     production,
     databaseUrl: e.DATABASE_URL,
+    // Platforms often store multi-line values with literal "\n"; restore real newlines.
+    databaseCaCert: e.DATABASE_CA_CERT ? e.DATABASE_CA_CERT.replace(/\\n/g, '\n') : null,
     dataDir: e.GI_DATA_DIR,
     authMode: e.GI_AUTH_MODE ?? (supabase ? 'supabase' : 'local'),
     sessionSecret: e.GI_SESSION_SECRET,

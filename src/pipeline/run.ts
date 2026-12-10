@@ -155,13 +155,15 @@ async function proposeScope(deps: PipelineDeps, adapters: RunAdapters, a: Assess
   const idDecision = decideSource(deps.policies, adapters.identity.sourceId);
   if (idDecision.allowed) {
     const key = `${a.id}|identity|${adapters.identity.sourceId}`;
-    const res = await spend.reserve(adapters.identity.sourceId, 'identity_lookup', key, idDecision.policy.worstCaseUsdPerCall ?? Number.NaN);
+    const res = await spend.reserveRetrying(adapters.identity.sourceId, 'identity_lookup', key, idDecision.policy.worstCaseUsdPerCall ?? Number.NaN);
     let raw: unknown = [];
     let costUsd = 0;
     try {
       raw = await adapters.identity.lookup({ name: business.name, location: business.location, domain: business.canonical_domain }, { signal: control.signal });
       if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'candidates' in raw) {
-        costUsd = Number((raw as { costUsd?: unknown }).costUsd ?? 0) || 0;
+        const reported = (raw as { costUsd?: unknown }).costUsd;
+        // Unknown cost (no response) counts at the reserved worst case.
+        costUsd = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0 ? reported : res.usd;
         raw = (raw as { candidates: unknown }).candidates;
       }
     } catch (err) {
@@ -195,7 +197,7 @@ async function proposeScope(deps: PipelineDeps, adapters: RunAdapters, a: Assess
   const webDecision = decideSource(deps.policies, adapters.website.sourceId);
   if (adapters.website.discover && webDecision.allowed) {
     const key = `${a.id}|discover|${adapters.website.sourceId}`;
-    const res = await spend.reserve(adapters.website.sourceId, 'map', key, webDecision.policy.worstCaseUsdPerCall ?? Number.NaN);
+    const res = await spend.reserveRetrying(adapters.website.sourceId, 'map', key, webDecision.policy.worstCaseUsdPerCall ?? Number.NaN);
     let credits = 0;
     try {
       const parsed = SiteMapResultSchema.safeParse(await adapters.website.discover({ domain: business.canonical_domain, homepageUrl: homepage, limit: 200 }, { signal: control.signal }));
@@ -509,6 +511,15 @@ async function collectForeignOwners(deps: PipelineDeps, text: string, known: Map
   }
 }
 
+const TRANSIENT_DB = /^(08|53|57P|40001|40P01|55P03)/;
+
+/** Errors worth retrying later without failing the assessment. */
+export function isTransient(err: unknown): boolean {
+  if (err instanceof GiError) return err.code === 'BUSY' || err.code === 'PROVIDER_TRANSIENT';
+  const code = err && typeof err === 'object' && 'code' in err ? String((err as { code: unknown }).code) : '';
+  return TRANSIENT_DB.test(code) || ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND'].includes(code);
+}
+
 /**
  * Fixed orchestration: the code, not the model, decides what runs next.
  * Returns the state reached; a stage may stop early (tick budget, cancellation)
@@ -541,6 +552,7 @@ export async function runPipeline(deps: PipelineDeps, adapters: RunAdapters, ass
     }
     return (await deps.store.getAssessment(assessmentId)).state;
   } catch (err) {
+    if (isTransient(err)) throw err; // the worker re-queues with backoff; the assessment keeps its state
     const current = (await deps.store.getAssessment(assessmentId)).state;
     const message = err instanceof Error ? err.message : String(err);
     deps.log('pipeline.failed', { assessment: assessmentId, state: current, error: err instanceof GiError ? err.code : 'exception' });

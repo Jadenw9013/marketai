@@ -58,7 +58,8 @@ export class DataForSeoIdentityAdapter implements IdentityAdapter {
 
   constructor(private readonly opts: DataForSeoOptions) {}
 
-  async lookup(req: { name: string; location: string; domain: string }, ctx: CallContext = {}): Promise<{ candidates: IdentityCandidate[]; costUsd: number }> {
+  /** `costUsd` is null when the cost is unknown (no response): the caller then counts the worst case. */
+  async lookup(req: { name: string; location: string; domain: string }, ctx: CallContext = {}): Promise<{ candidates: IdentityCandidate[]; costUsd: number | null }> {
     const res = await providerRequest({
       origin: DATAFORSEO_ORIGIN,
       path: '/v3/serp/google/organic/live/advanced',
@@ -70,8 +71,9 @@ export class DataForSeoIdentityAdapter implements IdentityAdapter {
       signal: ctx.signal,
       fetchImpl: this.opts.fetchImpl,
     });
+    if (res.failure) return { candidates: [], costUsd: null };
     const parsed = ResponseSchema.safeParse(res.json);
-    if (!res.ok || !parsed.success || parsed.data.status_code !== 20000) return { candidates: [], costUsd: parsed.success ? (parsed.data.cost ?? 0) : 0 };
+    if (!res.ok || !parsed.success || parsed.data.status_code !== 20000) return { candidates: [], costUsd: parsed.success ? (parsed.data.cost ?? null) : res.ok ? null : 0 };
     const task = parsed.data.tasks?.[0];
     const items = task && task.status_code === 20000 ? (task.result?.[0]?.items ?? []) : [];
     const nameTokens = new Set(req.name.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 2));
@@ -107,6 +109,6 @@ export class DataForSeoIdentityAdapter implements IdentityAdapter {
       else if (it.type === 'organic') push('organic', it.title, it.domain, null);
       else if (it.type === 'maps' || it.type === 'map') for (const sub of it.items ?? []) push('map', sub.title, sub.domain, sub.phone);
     }
-    return { candidates: out, costUsd: parsed.data.cost ?? task?.cost ?? 0 };
+    return { candidates: out, costUsd: parsed.data.cost ?? task?.cost ?? null };
   }
 }
