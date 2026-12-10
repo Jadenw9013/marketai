@@ -1,6 +1,6 @@
-# 04 — Critique (0.1-draft)
+# 04 — Critique (0.2-draft)
 
-Status: **draft, unreviewed.** Mirrors the M1 code; not yet a reviewed method.
+Status: **draft, unreviewed.** Mirrors the code-enforced rules and the live model instructions (`src/analysis/instructions.ts`); not yet a reviewed method.
 
 - One critic pass after a schema-valid analyst output, then at most one
   revision. The total is ≤ 6 model calls, a fixed sequence the model cannot

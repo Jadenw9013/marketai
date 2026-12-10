@@ -1,6 +1,6 @@
-# 02 — Evidence interpretation (0.1-draft)
+# 02 — Evidence interpretation (0.2-draft)
 
-Status: **draft, unreviewed.** Mirrors the M1 code; not yet a reviewed method.
+Status: **draft, unreviewed.** Mirrors the code-enforced rules and the live model instructions (`src/analysis/instructions.ts`); not yet a reviewed method.
 
 ## Evidence statuses
 | Status | Meaning | May support a determinate observation? |

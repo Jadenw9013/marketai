@@ -1,4 +1,4 @@
-# 01 — Identity and journey (0.1-draft)
+# 01 — Identity and journey (0.2-draft)
 
 Status: **draft, unreviewed.** Written during M1 to describe the rules the code
 enforces. It is not a reviewed marketing method. Revise after the M0 real
